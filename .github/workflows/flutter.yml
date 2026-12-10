@@ -197,6 +197,6 @@ jobs:
         run: |
           if ! git diff --quiet -- just-jolt/lib/src/native/bindings.g.dart; then
             echo "::error::Generated FFI bindings are stale. Regenerate them locally and commit the updated bindings."
-            git diff --stat -- just-jolt/lib/src/native/bindings.g.dart
+            git diff -- just-jolt/lib/src/native/bindings.g.dart
             exit 1
           fi
