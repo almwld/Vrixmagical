@@ -1,6 +1,25 @@
 from pathlib import Path
 import re
 
+# Route Gradle plugin transitive dependencies through Google's Maven Central mirror
+# before the public Central endpoint. GitHub-hosted runners can receive HTTP 429
+# from repo.maven.apache.org during cold Android builds.
+settings = Path("android/settings.gradle.kts")
+if settings.exists():
+    settings_text = settings.read_text()
+    plugin_block = re.search(r"pluginManagement\s*\{[\s\S]*?\n\}", settings_text)
+    if plugin_block is None:
+        raise SystemExit("Generated settings.gradle.kts has no pluginManagement block.")
+    block = plugin_block.group(0)
+    repositories = re.search(r"(repositories\s*\{)", block)
+    if repositories is None:
+        raise SystemExit("Generated pluginManagement block has no repositories block.")
+    mirror = '        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }\n'
+    if "maven-central.storage-download.googleapis.com" not in block:
+        block = block[:repositories.end()] + "\n" + mirror.rstrip("\n") + block[repositories.end():]
+        settings_text = settings_text[:plugin_block.start()] + block + settings_text[plugin_block.end():]
+        settings.write_text(settings_text)
+
 gradle = Path("android/app/build.gradle.kts")
 if not gradle.exists():
     raise SystemExit("Android host is missing. Run flutter create --platforms=android first.")
