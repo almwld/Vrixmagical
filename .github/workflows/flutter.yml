@@ -17,6 +17,8 @@ jobs:
   analyze-test-build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      APPETIZE_API_TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -140,8 +142,6 @@ jobs:
         id: appetize-upload
         if: ${{ github.event_name != 'pull_request' && env.APPETIZE_API_TOKEN != '' }}
         uses: appetizeio/github-action-appetize@v1.1.0
-        env:
-          APPETIZE_API_TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
         with:
           apiToken: ${{ secrets.APPETIZE_API_TOKEN }}
           publicKey: ${{ secrets.APPETIZE_PUBLIC_KEY }}
@@ -185,7 +185,7 @@ jobs:
             echo "### Appetize cloud test"
             if [ "$APPETIZE_OUTCOME" = "success" ] && [ -n "$APPETIZE_PUBLIC_KEY" ]; then
               echo
-              echo " <a href=\"https://appetize.io/app/$APPETIZE_PUBLIC_KEY\" target=\"_blank\">Open Vrix Magical in Appetize</a>"
+              echo "[Open Vrix Magical in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)"
               echo
               echo "Appetize upload completed successfully for the arm64-v8a release APK."
               echo
