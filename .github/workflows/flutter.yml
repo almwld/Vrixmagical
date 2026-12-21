@@ -205,7 +205,8 @@ jobs:
             echo "### Appetize cloud test"
             if [ "$APPETIZE_OUTCOME" = "success" ] && [ -n "$APPETIZE_PUBLIC_KEY" ]; then
               echo
-              echo "[Open VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)\n              echo "[Launch VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)""
+              echo "[Open VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)"
+              echo "[Launch VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)"
               echo
               echo "Appetize upload completed successfully for the arm64-v8a release APK."
               echo
