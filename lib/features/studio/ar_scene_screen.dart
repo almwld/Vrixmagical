@@ -19,6 +19,7 @@ import '../../services/physics_scene_service.dart';
 import '../../services/lg_wing_deck_service.dart';
 import '../../services/model_arabic_labels.dart';
 import '../../services/ar_session_hand_perception.dart';
+import '../../services/vrix_settings_store.dart';
 
 class _PlacedAsset {
   const _PlacedAsset({
@@ -64,6 +65,8 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   bool _physicsEnabled = true;
   ArSessionHandPerception? _handPerception;
   bool _handTrackingEnabled = false;
+  bool _wingDeckEnabled = true;
+  bool _settingsReady = false;
   double _touchThreshold = 0.18;
   int _telemetryFrames = 0;
   DateTime _telemetryWindow = DateTime.now();
@@ -75,6 +78,32 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadRuntimeSettings());
+  }
+
+  Future<void> _loadRuntimeSettings() async {
+    try {
+      final values = await VrixSettingsStore.load();
+      if (!mounted) return;
+      setState(() {
+        _physicsEnabled = values['physics'] as bool? ?? true;
+        _handTrackingEnabled = false; // Start MediaPipe only after ARCore is ready.
+        _wingDeckEnabled = values['wing'] as bool? ?? true;
+        _touchThreshold = (values['touch'] as num?)?.toDouble().clamp(0.0, 1.0).toDouble() ?? 0.18;
+        _settingsReady = true;
+      });
+      _showWingDeckIfEnabled();
+      if (values['hand'] == true && _session != null) {
+        unawaited(_toggleArHandTracking());
+      }
+    } catch (error) {
+      if (mounted) setState(() => _status = 'تعذّر تحميل إعدادات المحرك: $error');
+    }
+  }
+
+  void _showWingDeckIfEnabled() {
+    if (!_settingsReady || !_wingDeckEnabled || _session == null) return;
+    _showWingDeckIfEnabled();
   }
 
   @override
@@ -225,11 +254,15 @@ class _ArSceneScreenState extends State<ArSceneScreen>
           _status = _physicsEnabled ? 'تم تشغيل محاكاة Jolt.' : 'تم إيقاف محاكاة Jolt مؤقتاً.';
         });
         _physics?.resetAccumulator();
+        unawaited(VrixSettingsStore.save({'physics': _physicsEnabled}));
         unawaited(_sendWingTelemetry(0));
         break;
       case 'touchThreshold':
         final value = data['value'];
-        if (value is num) _touchThreshold = value.toDouble().clamp(0.0, 1.0).toDouble();
+        if (value is num) {
+          _touchThreshold = value.toDouble().clamp(0.0, 1.0).toDouble();
+          unawaited(VrixSettingsStore.save({'touch': _touchThreshold}));
+        }
         break;
       case 'handTrackingInfo':
         unawaited(_toggleArHandTracking());
@@ -249,6 +282,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       final controller = _handPerception;
       _handPerception = null;
       await controller?.dispose();
+      unawaited(VrixSettingsStore.save({'hand': false}));
       if (mounted) setState(() => _status = 'تم إيقاف تتبع اليد داخل جلسة AR.');
       return;
     }
@@ -271,6 +305,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       }
       _handPerception = controller;
       _handTrackingEnabled = true;
+      unawaited(VrixSettingsStore.save({'hand': true}));
       setState(() => _status = 'MediaPipe متصل بكاميرا ARCore نفسها · أظهر يدك أمام الكاميرا.');
     } catch (error) {
       await controller.dispose();
