@@ -89,6 +89,30 @@ class _ObjectLibraryScreenState extends State<ObjectLibraryScreen> {
     }
   }
 
+  Future<void> _deleteImportedModel(ObjectLibraryStore store, CatalogAsset asset) async {
+    if (asset.object.source != ObjectSource.imported) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('حذف المجسم المستورد؟'),
+        content: Text('سيُحذف ${asset.object.displayName} من المكتبة ومن مساحة التخزين الخاصة بالتطبيق.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), style: FilledButton.styleFrom(backgroundColor: Colors.red), child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await store.deleteImportedModel(asset.object.id);
+      if (!mounted) return;
+      setState(() => _storeFuture = Future.value(store));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حذف المجسم المستورد.')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذّر حذف المجسم: $error')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
@@ -277,6 +301,12 @@ class _ObjectLibraryScreenState extends State<ObjectLibraryScreen> {
                                 onPressed: () => _downloadModel(store, asset),
                                 icon: const Icon(Icons.download_rounded, color: AppColors.secondary),
                               ),
+                              if (asset.object.source == ObjectSource.imported)
+                                IconButton(
+                                  tooltip: 'حذف المجسم المستورد',
+                                  onPressed: () => _deleteImportedModel(store, asset),
+                                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                                ),
                             ]),
                           ],
                         ),
