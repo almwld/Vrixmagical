@@ -9,8 +9,9 @@ class VrixSettingsStore {
   static Future<void> _writeQueue = Future<void>.value();
   static Future<void>? _initialization;
 
-  static Future<void> initialize() =>
-      _initialization ??= load().then((values) => preferences.value = values);
+  static Future<void> initialize() => _initialization ??= load().then<void>((values) {
+    preferences.value = values;
+  });
   static Future<File> _file() async {
     final directory = await getApplicationSupportDirectory();
     await directory.create(recursive: true);
@@ -29,11 +30,11 @@ class VrixSettingsStore {
     final operation = _writeQueue.then((_) async {
       final current = await load();
       current.addAll(values);
-      preferences.value = Map<String, Object?>.unmodifiable(current);
       final file = await _file();
       final temporary = File('${file.path}.tmp');
       await temporary.writeAsString(jsonEncode(current), flush: true);
       await temporary.rename(file.path);
+      preferences.value = Map<String, Object?>.unmodifiable(current);
     });
     _writeQueue = operation.catchError((Object _) {});
     return operation;
