@@ -67,7 +67,25 @@ class _SettingsDetailScreenState extends State<_SettingsDetailScreen> {
     });
   }
 
-  Future<void> _persist() => VrixSettingsStore.save(<String, Object?>{..._switches, 'quality': _quality, 'touch': _touch, 'textScale': _textScale});
+  Future<void> _persist() {
+    // Persist only the controls owned by this page. Writing the complete
+    // defaults map here used to reset values selected on other settings pages.
+    final keys = switch (widget.group) {
+      _SettingsGroup.interface => const ['rtl', 'animations', 'textScale'],
+      _SettingsGroup.engine => const ['showNames', 'pbr', 'quality'],
+      _SettingsGroup.interaction => const ['hand', 'breathing', 'gaze', 'physics', 'touch'],
+      _SettingsGroup.device => const ['wing'],
+      _SettingsGroup.privacy => const ['saveLocal', 'analytics'],
+    };
+    final values = <String, Object?>{};
+    for (final key in keys) {
+      if (_switches.containsKey(key)) values[key] = _switches[key];
+    }
+    if (widget.group == _SettingsGroup.interface) values['textScale'] = _textScale;
+    if (widget.group == _SettingsGroup.engine) values['quality'] = _quality;
+    if (widget.group == _SettingsGroup.interaction) values['touch'] = _touch;
+    return VrixSettingsStore.save(values);
+  }
   Widget _toggle(String key,String title,String description,{bool enabled=true}) => SwitchListTile(
     value:_switches[key]??false,onChanged:enabled?(v){setState(()=>_switches[key]=v);_persist();}:null,
     title:Text(title,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:12)),
