@@ -2179,6 +2179,7 @@ external int jj_shape_cast(
 );
 
 /// The bodies [shape] at pose overlaps, one hit each (the deepest point).
+/// Returns -capacity when more unique bodies overlap than fit in [out].
 @ffi.Native<
   ffi.Int32 Function(
     ffi.Int64,
