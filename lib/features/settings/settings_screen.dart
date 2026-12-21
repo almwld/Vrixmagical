@@ -61,8 +61,8 @@ class _SettingsDetailScreenState extends State<_SettingsDetailScreen> {
           }
         }
         if (values['quality'] is num) _quality = (values['quality'] as num).toDouble().clamp(0.0, 1.0).toDouble();
-        if (values['touch'] is num) _touch = (values['touch'] as num).toDouble().clamp(0.0, 1.0);
-        if (values['textScale'] is num) _textScale = (values['textScale'] as num).toDouble().clamp(0.8, 1.4);
+        if (values['touch'] is num) _touch = (values['touch'] as num).toDouble().clamp(0.0, 1.0).toDouble();
+        if (values['textScale'] is num) _textScale = (values['textScale'] as num).toDouble().clamp(0.8, 1.4).toDouble();
       });
     });
   }
