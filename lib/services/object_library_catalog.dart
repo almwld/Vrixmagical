@@ -190,6 +190,47 @@ class ObjectLibraryStore {
     return asset;
   }
 
+  /// Removes a user-imported asset from the catalog and then deletes its
+  /// private copied file. Packaged/library assets are intentionally protected.
+  Future<void> deleteImportedModel(String objectId) async {
+    final index = _catalog.assets.indexWhere((asset) => asset.object.id == objectId);
+    if (index < 0) throw StateError('Unknown library asset: $objectId');
+    final asset = _catalog.assets[index];
+    if (asset.object.source != ObjectSource.imported) {
+      throw StateError('Only user-imported models can be deleted.');
+    }
+    final relative = asset.object.meshPath.replaceAll('\\\\', '/');
+    final segments = relative.split('/');
+    if (relative.startsWith('/') ||
+        segments.length < 3 ||
+        segments.first != 'models' ||
+        segments[1] != 'imported' ||
+        segments.any((segment) => segment.isEmpty || segment == '.' || segment == '..')) {
+      throw const FormatException('Imported model path is outside the managed library folder.');
+    }
+
+    final nextAssets = List<CatalogAsset>.of(_catalog.assets)..removeAt(index);
+    final nextCatalog = ObjectLibraryCatalog._(List.unmodifiable(nextAssets));
+    final previousCatalog = _catalog;
+    _catalog = nextCatalog;
+    try {
+      await _save();
+    } catch (_) {
+      _catalog = previousCatalog;
+      rethrow;
+    }
+
+    final file = File('${rootDirectory.path}/${segments.join('/')}');
+    if (await file.exists()) {
+      try {
+        await file.delete();
+      } on FileSystemException {
+        // Catalog removal is authoritative; a failed physical cleanup leaves
+        // only an orphaned private file and never a dangling visible entry.
+      }
+    }
+  }
+
   Future<void> _save() async {
     await _manifestFile.parent.create(recursive: true);
     final temporary = File('${_manifestFile.path}.tmp');
