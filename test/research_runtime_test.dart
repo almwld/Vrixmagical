@@ -113,14 +113,17 @@ void main() {
 
     test('resolves a head-on collision between equal dynamic bodies', () {
       final physics = FixedStepPhysics(gravity: const Vec3.zero(), solverIterations: 2);
+      // Start close enough that one fixed step produces actual AABB overlap.
+      // The previous 1.2 m center separation could not collide in a 1/60 s
+      // step at 1 m/s, so it tested free flight rather than collision response.
       physics.addBody(PhysicsBody(
         objectId: 'left',
-        position: const Vec3(-.6, 0, 0),
+        position: const Vec3(-.51, 0, 0),
         velocity: const Vec3(1, 0, 0),
       ));
       physics.addBody(PhysicsBody(
         objectId: 'right',
-        position: const Vec3(.6, 0, 0),
+        position: const Vec3(.51, 0, 0),
         velocity: const Vec3(-1, 0, 0),
       ));
       physics.addCollider(const Collider(
@@ -192,8 +195,8 @@ void main() {
 
   test('scene registry enforces identity and consequential-action confirmation', () {
     final registry = SceneObjectRegistry();
-    registry.register(const SceneObject(id: 'lamp_1', position: const Vec3.zero()));
-    expect(() => registry.register(const SceneObject(id: 'lamp_1', position: const Vec3.zero())), throwsStateError);
+    registry.register(const SceneObject(id: 'lamp_1', position: Vec3.zero()));
+    expect(() => registry.register(const SceneObject(id: 'lamp_1', position: Vec3.zero())), throwsStateError);
     expect(registry.apply(const SceneCommand(type: SceneCommandType.hide, objectId: 'lamp_1')), isTrue);
     expect(registry['lamp_1']!.visible, isFalse);
     const delete = SceneCommand(type: SceneCommandType.delete, objectId: 'lamp_1', requiresConfirmation: true);
