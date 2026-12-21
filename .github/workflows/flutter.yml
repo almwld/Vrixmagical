@@ -115,7 +115,7 @@ jobs:
       - name: Upload arm64-v8a
         uses: actions/upload-artifact@v4
         with:
-          name: zion-os-arm64-v8a
+          name: virix-magical-arm64-v8a
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error
           retention-days: 90
@@ -123,7 +123,7 @@ jobs:
       - name: Upload armeabi-v7a
         uses: actions/upload-artifact@v4
         with:
-          name: zion-os-armeabi-v7a
+          name: virix-magical-armeabi-v7a
           path: build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
           if-no-files-found: error
           retention-days: 90
@@ -131,7 +131,7 @@ jobs:
       - name: Upload x86_64
         uses: actions/upload-artifact@v4
         with:
-          name: zion-os-x86_64
+          name: virix-magical-x86_64
           path: build/app/outputs/flutter-apk/app-x86_64-release.apk
           if-no-files-found: error
           retention-days: 90
@@ -156,11 +156,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Appetize uploads are intentionally disabled for pull requests so forks
-      # and untrusted PRs never receive access to the Appetize API token.
+      # Appetize uploads run on pushes/manual builds and trusted same-repository PRs.
+      # Fork PRs are excluded so untrusted code never receives the Appetize API token.
       - name: Upload ARM64 release APK to Appetize
         id: appetize-upload
-        if: ${{ github.event_name != 'pull_request' && env.APPETIZE_API_TOKEN != '' }}
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && env.APPETIZE_API_TOKEN != '' }}
         uses: appetizeio/github-action-appetize@v1.1.0
         with:
           apiToken: ${{ secrets.APPETIZE_API_TOKEN }}
@@ -169,8 +169,8 @@ jobs:
           platform: android
           note: Vrix Magical ${{ github.ref_name }} · ${{ github.sha }}
           timeout: 300
-          buttonText: Open Vrix Magical
-          postSessionButtonText: Restart Vrix Magical
+          buttonText: Open VIRIX in Appetize
+          postSessionButtonText: Launch VIRIX in Appetize
 
       - name: Publish build summary
         if: ${{ always() }}
@@ -205,7 +205,7 @@ jobs:
             echo "### Appetize cloud test"
             if [ "$APPETIZE_OUTCOME" = "success" ] && [ -n "$APPETIZE_PUBLIC_KEY" ]; then
               echo
-              echo "[Open Vrix Magical in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)"
+              echo "[Open VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)\n              echo "[Launch VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)""
               echo
               echo "Appetize upload completed successfully for the arm64-v8a release APK."
               echo
