@@ -103,7 +103,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
 
   void _showWingDeckIfEnabled() {
     if (!_settingsReady || !_wingDeckEnabled || _session == null) return;
-    _showWingDeckIfEnabled();
+    unawaited(LgWingDeckService.instance.show(onAction: _onWingDeckAction));
   }
 
   @override
@@ -127,7 +127,10 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     _session = session;
     _objects = objects;
     _anchors = anchors;
-    unawaited(LgWingDeckService.instance.show(onAction: _onWingDeckAction));
+    _showWingDeckIfEnabled();
+    if (_settingsReady && _handTrackingEnabled) {
+      unawaited(_toggleArHandTracking());
+    }
     session.onPlaneOrPointTap = _onSurfaceTap;
     session.onPlaneDetected = (count) {
       if (mounted) setState(() => _status = 'تم اكتشاف $count سطحاً');
