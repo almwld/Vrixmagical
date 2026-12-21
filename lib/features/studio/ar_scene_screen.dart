@@ -299,6 +299,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       return;
     }
     final controller = ArSessionHandPerception(
+      pinchCloseThreshold: _touchThreshold.clamp(0.05, 0.44).toDouble(),
       onObservation: _onArHandObservation,
       onError: (error) {
         if (mounted) setState(() => _status = 'تعذّر تحليل إطار AR بواسطة MediaPipe: $error');
