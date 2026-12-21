@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
@@ -15,7 +17,7 @@ class _VirxMagicalAppState extends State<VirxMagicalApp> {
   @override
   void initState() {
     super.initState();
-    VrixSettingsStore.initialize();
+    unawaited(VrixSettingsStore.initialize());
   }
 
   @override
