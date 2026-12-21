@@ -1,9 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
+import 'package:flutter/foundation.dart';
 
 class VrixSettingsStore {
+  static final ValueNotifier<Map<String, Object?>> preferences =
+      ValueNotifier<Map<String, Object?>>(<String, Object?>{});
   static Future<void> _writeQueue = Future<void>.value();
+  static Future<void>? _initialization;
+
+  static Future<void> initialize() =>
+      _initialization ??= load().then((values) => preferences.value = values);
   static Future<File> _file() async {
     final directory = await getApplicationSupportDirectory();
     await directory.create(recursive: true);
@@ -22,6 +29,7 @@ class VrixSettingsStore {
     final operation = _writeQueue.then((_) async {
       final current = await load();
       current.addAll(values);
+      preferences.value = Map<String, Object?>.unmodifiable(current);
       final file = await _file();
       final temporary = File('${file.path}.tmp');
       await temporary.writeAsString(jsonEncode(current), flush: true);
