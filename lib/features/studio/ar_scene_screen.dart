@@ -65,6 +65,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   bool _physicsEnabled = true;
   ArSessionHandPerception? _handPerception;
   bool _handTrackingEnabled = false;
+  bool _handTrackingPending = false;
   bool _wingDeckEnabled = true;
   bool _settingsReady = false;
   double _touchThreshold = 0.18;
@@ -88,12 +89,14 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       setState(() {
         _physicsEnabled = values['physics'] as bool? ?? true;
         _handTrackingEnabled = false; // Start MediaPipe only after ARCore is ready.
+        _handTrackingPending = values['hand'] == true;
         _wingDeckEnabled = values['wing'] as bool? ?? true;
         _touchThreshold = (values['touch'] as num?)?.toDouble().clamp(0.0, 1.0).toDouble() ?? 0.18;
         _settingsReady = true;
       });
       _showWingDeckIfEnabled();
-      if (values['hand'] == true && _session != null) {
+      if (_handTrackingPending && _session != null) {
+        _handTrackingPending = false;
         unawaited(_toggleArHandTracking());
       }
     } catch (error) {
@@ -128,7 +131,8 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     _objects = objects;
     _anchors = anchors;
     _showWingDeckIfEnabled();
-    if (_settingsReady && _handTrackingEnabled) {
+    if (_settingsReady && _handTrackingPending) {
+      _handTrackingPending = false;
       unawaited(_toggleArHandTracking());
     }
     session.onPlaneOrPointTap = _onSurfaceTap;
