@@ -17,6 +17,8 @@ jobs:
   analyze-test-build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      APPETIZE_API_TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -192,6 +194,67 @@ jobs:
           path: build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 30
+
+      # Upload only for pushes/manual runs and trusted same-repository PRs.
+      # Fork PRs never receive the Appetize API token.
+      - name: Upload ARM64 release APK to Appetize
+        id: appetize-upload
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && env.APPETIZE_API_TOKEN != '' }}
+        uses: appetizeio/github-action-appetize@v1.1.0
+        with:
+          apiToken: ${{ secrets.APPETIZE_API_TOKEN }}
+          publicKey: ${{ secrets.APPETIZE_PUBLIC_KEY }}
+          appFile: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          platform: android
+          note: VIRIX ${{ github.ref_name }} · ${{ github.sha }}
+          timeout: 300
+          buttonText: Open VIRIX in Appetize
+          postSessionButtonText: Launch VIRIX in Appetize
+
+      - name: Publish VIRIX build summary
+        if: ${{ always() }}
+        env:
+          APPETIZE_OUTCOME: ${{ steps.appetize-upload.outcome }}
+          APPETIZE_PUBLIC_KEY: ${{ steps.appetize-upload.outputs.publicKey }}
+          APPETIZE_API_TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
+          BUILD_STATUS: ${{ job.status }}
+          ARM64_APK: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+        run: |
+          {
+            echo "## VIRIX — Build summary"
+            echo
+            echo "| Field | Result |"
+            echo "|---|---|"
+            echo "| Build | **${BUILD_STATUS}** |"
+            echo "| Branch | \`${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}\` |"
+            echo "| Commit | \`${GITHUB_SHA:0:12}\` |"
+            if [ -s "$ARM64_APK" ]; then
+              echo "| ARM64 APK | $(du -h "$ARM64_APK" | cut -f1) |"
+            else
+              echo "| ARM64 APK | Not produced |"
+            fi
+            echo
+            echo "### Appetize cloud test"
+            if [ "$APPETIZE_OUTCOME" = "success" ] && [ -n "$APPETIZE_PUBLIC_KEY" ]; then
+              echo
+              echo "[Open VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)"
+              echo "[Launch VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)"
+              echo
+              echo "Appetize upload completed successfully for the arm64-v8a release APK."
+            elif [ -z "$APPETIZE_API_TOKEN" ]; then
+              echo
+              echo "Skipped: configure APPETIZE_API_TOKEN in repository Actions secrets."
+            elif [ "$APPETIZE_OUTCOME" = "skipped" ]; then
+              echo
+              echo "Skipped for this event or untrusted pull request."
+            else
+              echo
+              echo "Appetize upload failed or did not return an app public key. Check the upload step."
+            fi
+            echo
+            echo "---"
+            echo "Generated automatically at run-time by GitHub Actions."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify regenerated just_jolt FFI bindings are committed
         run: |
