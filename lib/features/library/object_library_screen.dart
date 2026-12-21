@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/app_theme.dart';
+import '../../domain/vrix_object.dart';
 import '../../services/object_library_catalog.dart';
 import '../../services/model_arabic_labels.dart';
 import '../studio/ar_scene_screen.dart';
