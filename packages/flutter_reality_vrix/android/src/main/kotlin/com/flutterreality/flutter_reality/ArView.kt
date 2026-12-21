@@ -87,6 +87,8 @@ class ArView(
     private val meshChannel = MethodChannel(messenger, "flutter_reality/mesh_$channelSuffix")
     @Volatile private var pendingScanResult: MethodChannel.Result? = null
     @Volatile private var depthSupportStatus = "notChecked"
+    @Volatile private var lastCameraTrackingState = "notAvailable"
+    @Volatile private var renderedFrameCount = 0L
     private var lastRawDepthTimestamp: Long? = null
     private var worldOriginNode: Node? = null
 
@@ -123,20 +125,36 @@ class ArView(
             context = viewContext,
             sharedLifecycle = lifecycle,
             sessionConfiguration = { session, config ->
+                // Select a supported depth mode during initial ARCore configuration.
+                // Enabling depth only after the first session has resumed is too late
+                // on some devices and leaves RGB-D capture waiting forever.
+                val rawSupported = session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)
+                val automaticSupported = session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+                depthSupportStatus = when {
+                    rawSupported -> "rawOnly"
+                    automaticSupported -> "automatic"
+                    else -> "unsupported"
+                }
                 config.apply {
-                    depthMode = Config.DepthMode.DISABLED
+                    depthMode = when {
+                        rawSupported -> Config.DepthMode.RAW_DEPTH_ONLY
+                        automaticSupported -> Config.DepthMode.AUTOMATIC
+                        else -> Config.DepthMode.DISABLED
+                    }
                     instantPlacementMode = Config.InstantPlacementMode.DISABLED
                     lightEstimationMode = Config.LightEstimationMode.ENVIRONMENTAL_HDR
                     focusMode = Config.FocusMode.AUTO
                     planeFindingMode = Config.PlaneFindingMode.DISABLED
                 }
+                Log.i(TAG, "ARCore session configured: depth=$depthSupportStatus")
             },
             onSessionFailed = { exception ->
-                // The lifecycle-driven session resume (e.g. after the app returns
-                // from background) can fail natively without ever reaching Dart.
-                // Surface it explicitly instead of leaving the AR view silently black.
+                val detail = exception.message?.takeIf { it.isNotBlank() }
+                    ?: exception.cause?.message?.takeIf { it.isNotBlank() }
+                    ?: exception.javaClass.simpleName
+                Log.e(TAG, "ARCore session failed: $detail", exception)
                 mainScope.launch {
-                    sessionFlutterApi.onError("AR session failed: ${exception.message}")
+                    sessionFlutterApi.onError("AR session failed (${exception.javaClass.simpleName}): $detail")
                 }
             },
         )
@@ -153,7 +171,12 @@ class ArView(
                         Handler(Looper.getMainLooper()).postDelayed({
                             if (pendingScanResult === result) {
                                 pendingScanResult = null
-                                result.error("FRAME_TIMEOUT", "No trackable RGB-D frame arrived", null)
+                                result.error(
+                                    "FRAME_TIMEOUT",
+                                    "No trackable ARCore frame arrived within 5 seconds " +
+                                        "(tracking=$lastCameraTrackingState, depth=$depthSupportStatus, frames=$renderedFrameCount)",
+                                    null,
+                                )
                             }
                         }, 5000)
                     }
@@ -603,6 +626,8 @@ class ArView(
                             // rendered frame, for the entire time the AR view was active. Reusing
                             // the already-updated frame avoids that duplicate per-frame cost.
                             frame?.let { frame ->
+                                renderedFrameCount += 1
+                                lastCameraTrackingState = frame.camera.trackingState.name
                                 tryCaptureSynchronizedFrame(frame)
                                 if (showAnimatedGuide) {
                                     frame.getUpdatedTrackables(Plane::class.java).forEach { plane ->
