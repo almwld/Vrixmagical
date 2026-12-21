@@ -68,12 +68,12 @@ class _SettingsDetailScreenState extends State<_SettingsDetailScreen> {
   }
 
   Future<void> _persist() => VrixSettingsStore.save(<String, Object?>{..._switches, 'quality': _quality, 'touch': _touch, 'textScale': _textScale});
-  Widget _toggle(String key,String title,String description) => SwitchListTile(
-    value:_switches[key]??false,onChanged:(v){setState(()=>_switches[key]=v);_persist();},
+  Widget _toggle(String key,String title,String description,{bool enabled=true}) => SwitchListTile(
+    value:_switches[key]??false,onChanged:enabled?(v){setState(()=>_switches[key]=v);_persist();}:null,
     title:Text(title,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:12)),
-    subtitle:Text(description,style:const TextStyle(color:AppColors.muted,fontSize:10)),activeThumbColor:AppColors.primary);
-  Widget _slider(String title,double value,ValueChanged<double> onChanged) => Card(child:Padding(padding:const EdgeInsets.all(15),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-    Text(title,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:12)),Slider(value:value,onChanged:onChanged),
+    subtitle:Text(enabled?description:'غير مفعّل: لا توجد وصلة تشغيل مكتملة لهذه الوظيفة بعد.',style:const TextStyle(color:AppColors.muted,fontSize:10)),activeThumbColor:AppColors.primary);
+  Widget _slider(String title,double value,ValueChanged<double> onChanged,{bool enabled=true}) => Card(child:Padding(padding:const EdgeInsets.all(15),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    Text(title,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:12)),Slider(value:value,onChanged:enabled?onChanged:null),
     Text('${(value*100).round()}%',style:const TextStyle(color:AppColors.primary,fontSize:11)),
   ])));
   @override
@@ -83,13 +83,13 @@ class _SettingsDetailScreenState extends State<_SettingsDetailScreen> {
       case _SettingsGroup.interface:
         children.addAll([_toggle('rtl','واجهة عربية من اليمين إلى اليسار','تطبيق اتجاه RTL أو LTR على التطبيق بالكامل.'),_toggle('animations','انتقالات الواجهة','التحكم في الحركات والانتقالات غير المرتبطة بالمحاكاة.'),Card(child:Padding(padding:const EdgeInsets.all(15),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('حجم النص',style:TextStyle(fontWeight:FontWeight.w800,fontSize:12)),Slider(value:_textScale,min:0.8,max:1.4,divisions:6,onChanged:(v){setState(()=>_textScale=v);_persist();}),Text('${(_textScale*100).round()}%',style:const TextStyle(color:AppColors.primary,fontSize:11))]))),const ListTile(title:Text('لغة الواجهة'),subtitle:Text('العربية حالياً')),const ListTile(title:Text('المظهر'),subtitle:Text('داكن مكاني · تركواز وأزرق'))]); break;
       case _SettingsGroup.engine:
-        children.addAll([_toggle('showNames','إظهار التسميات العربية','عرض أسماء الأصول والتسميات الدلالية بالعربية حيث تتوفر بياناتها.'),_toggle('pbr','خامات PBR والإضاءة','استخدام خامات GLB المضمنة كما يدعمها عارض المحرك.'),_slider('ميزانية جودة العرض',_quality,(v){setState(()=>_quality=v);_persist();}),const ListTile(title:Text('تنسيقات الاستيراد'),subtitle:Text('GLB / GLTF')),const ListTile(title:Text('تصدير المشهد'),subtitle:Text('تصدير GLB من وحدات إعادة البناء عند توفر ملف صالح.'))]); break;
+        children.addAll([_toggle('showNames','إظهار التسميات العربية','عرض أسماء الأصول والتسميات الدلالية بالعربية حيث تتوفر بياناتها.',enabled:false),_toggle('pbr','خامات PBR والإضاءة','استخدام خامات GLB المضمنة كما يدعمها عارض المحرك.',enabled:false),_slider('ميزانية جودة العرض',_quality,(v){setState(()=>_quality=v);_persist();},enabled:false),const ListTile(title:Text('تنسيقات الاستيراد'),subtitle:Text('GLB / GLTF')),const ListTile(title:Text('تصدير المشهد'),subtitle:Text('تصدير GLB من وحدات إعادة البناء عند توفر ملف صالح.'))]); break;
       case _SettingsGroup.interaction:
-        children.addAll([_toggle('hand','تتبع اليد','يتطلب حجز جلسة الكاميرا وعدم تشغيل مرآة اليد بالتزامن مع ARCore.'),_toggle('breathing','التنفس والحركة الدقيقة','يتطلب شخصية ذات هيكل عظمي مدعوم من العارض.'),_toggle('gaze','تتبع النظر والرأس','يتطلب Rig وبيانات عظام وواجهة تحريك مدعومة.'),_toggle('physics','محاكاة Jolt وXPBD','تفعيل محاكاة الأجسام الصلبة واللينة.'),_slider('عتبة قرب التلامس',_touch,(v){setState(()=>_touch=v);_persist();})]); break;
+        children.addAll([_toggle('hand','تتبع اليد','يتطلب حجز جلسة الكاميرا وعدم تشغيل مرآة اليد بالتزامن مع ARCore.'),_toggle('breathing','التنفس والحركة الدقيقة','يتطلب شخصية ذات هيكل عظمي مدعوم من العارض.',enabled:false),_toggle('gaze','تتبع النظر والرأس','يتطلب Rig وبيانات عظام وواجهة تحريك مدعومة.',enabled:false),_toggle('physics','محاكاة Jolt للأجسام الصلبة','تشغيل أو إيقاف تقدم محاكاة Jolt في مشهد AR.'),_slider('عتبة قرب التلامس',_touch,(v){setState(()=>_touch=v);_persist();})]); break;
       case _SettingsGroup.device:
         children.addAll([_toggle('wing','لوحة LG Wing الثانوية','إظهار لوحة التحكم على الشاشة الثانية عند توفرها.'),const ListTile(title:Text('الواقع المعزز'),subtitle:Text('ARCore · تتحدد الإمكانات حسب الجهاز.')),const ListTile(title:Text('المعمارية'),subtitle:Text('تُنتج CI ملفات APK منفصلة لكل ABI مدعوم.'))]); break;
       case _SettingsGroup.privacy:
-        children.addAll([_toggle('saveLocal','حفظ النماذج محلياً','تخزين مكتبة الأصول في مساحة التطبيق الخاصة.'),_toggle('analytics','إحصاءات تشخيصية اختيارية','متوقفة افتراضياً؛ لا تُرسل صور الكاميرا.'),const ListTile(title:Text('أذونات الكاميرا'),subtitle:Text('تستخدم عند تشغيل AR أو أدوات الرؤية فقط.')),const ListTile(title:Text('ملفات GLB'),subtitle:Text('تظل في مساحة التطبيق حتى تصديرها أو حذفها من المكتبة.'))]); break;
+        children.addAll([_toggle('saveLocal','حفظ النماذج محلياً','تخزين مكتبة الأصول في مساحة التطبيق الخاصة.',enabled:false),_toggle('analytics','إحصاءات تشخيصية اختيارية','متوقفة افتراضياً؛ لا تُرسل صور الكاميرا.',enabled:false),const ListTile(title:Text('أذونات الكاميرا'),subtitle:Text('تستخدم عند تشغيل AR أو أدوات الرؤية فقط.')),const ListTile(title:Text('ملفات GLB'),subtitle:Text('تظل في مساحة التطبيق حتى تصديرها أو حذفها من المكتبة.'))]); break;
     }
     return Scaffold(appBar:AppBar(title:Text(widget.title)),body:ListView(padding:const EdgeInsets.all(14),children:[
       ...children,const SizedBox(height:16),
