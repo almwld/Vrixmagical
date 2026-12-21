@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -130,15 +131,20 @@ class ArDepthProjector {
 class ArSessionHandPerception {
   ArSessionHandPerception({
     this.captureInterval = const Duration(milliseconds: 180),
+    this.pinchCloseThreshold = 0.30,
     this.onObservation,
     this.onError,
   }) {
+    if (!pinchCloseThreshold.isFinite || pinchCloseThreshold < 0.05 || pinchCloseThreshold > 0.44) {
+      throw ArgumentError.value(pinchCloseThreshold, 'pinchCloseThreshold', 'Must be between 0.05 and 0.44.');
+    }
     if (captureInterval < const Duration(milliseconds: 80)) {
       throw ArgumentError('AR hand capture interval must be at least 80 ms.');
     }
   }
 
   final Duration captureInterval;
+  final double pinchCloseThreshold;
   final ValueChanged<ArHandObservation>? onObservation;
   final ValueChanged<Object>? onError;
 
@@ -257,7 +263,10 @@ class ArSessionHandPerception {
               : 'Unknown';
           final gesture = _pinchGestures.putIfAbsent(
             handedness,
-            PinchGesture.new,
+            () => PinchGesture(
+            closeThreshold: pinchCloseThreshold,
+            releaseThreshold: math.max(pinchCloseThreshold + 0.10, 0.45),
+          ),
           );
           final ratio = HandGestureMath.pinchRatio(
             landmarks,
