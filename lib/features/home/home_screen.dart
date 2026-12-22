@@ -41,7 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
     body: SafeArea(
       child: IndexedStack(
         index: index,
-        children: List.generate(_pages.length, _pageAt),
+        children: List.generate(\n          _pages.length,\n          (page) => _pages[page] ?? const SizedBox.shrink(),\n        ),
       ),
     ),
     bottomNavigationBar: NavigationBar(
