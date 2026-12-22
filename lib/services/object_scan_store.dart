@@ -40,12 +40,45 @@ class ObjectScanView {
   final DateTime capturedAt;
 
   void validate() {
-    if (width < 1 || height < 1 || width > 12000 || height > 12000) {
+    if (width < 1 || height < 1 ||
+        width > 12000 || height > 12000 ||
+        width * height > 16000000) {
       throw const FormatException('Scan image dimensions are invalid.');
     }
-    if ((maskWidth != null && (maskWidth! < 1 || maskWidth! > 12000)) ||
-        (maskHeight != null && (maskHeight! < 1 || maskHeight! > 12000))) {
+    if ((maskWidth != null &&
+            (maskWidth! < 1 || maskWidth! > 12000)) ||
+        (maskHeight != null &&
+            (maskHeight! < 1 || maskHeight! > 12000)) ||
+        (maskWidth != null && maskHeight != null &&
+            maskWidth! * maskHeight! > 16000000)) {
       throw const FormatException('Scan mask dimensions are invalid.');
+    }
+    // Validate the PNG signature and IHDR before persisting bytes that will
+    // later be decoded into a potentially large native image allocation.
+    const pngSignature = <int>[137, 80, 78, 71, 13, 10, 26, 10];
+    if (maskPng.length < 24 ||
+        !List<int>.generate(8, (index) => maskPng[index])
+            .every((byte) => byte == pngSignature[maskPng.indexOf(byte)])) {
+      throw const FormatException('A valid PNG foreground mask is required.');
+    }
+    const ihdr = <int>[73, 72, 68, 82];
+    for (var i = 0; i < 4; i++) {
+      if (maskPng[12 + i] != ihdr[i]) {
+        throw const FormatException('PNG foreground mask has no valid IHDR chunk.');
+      }
+    }
+    final maskHeader = ByteData(8);
+    for (var i = 0; i < 8; i++) {
+      maskHeader.setUint8(i, maskPng[16 + i]);
+    }
+    final pngWidth = maskHeader.getUint32(0, Endian.big);
+    final pngHeight = maskHeader.getUint32(4, Endian.big);
+    if (pngWidth < 1 || pngHeight < 1 ||
+        pngWidth > 12000 || pngHeight > 12000 ||
+        pngWidth * pngHeight > 16000000 ||
+        (maskWidth != null && pngWidth != maskWidth) ||
+        (maskHeight != null && pngHeight != maskHeight)) {
+      throw const FormatException('PNG foreground mask dimensions are invalid.');
     }
     if (cameraPose != null &&
         (cameraPose!.length != 16 || cameraPose!.any((value) => !value.isFinite))) {
