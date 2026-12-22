@@ -229,7 +229,7 @@ class ObjectScanReconstructionService {
         rawName == '.' ||
         rawName == '..' ||
         rawName.contains('/') ||
-        rawName.contains(r'\\') ||
+        rawName.contains(r'\') ||
         !RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(rawName)) {
       throw FormatException('Stored $label filename is invalid.');
     }
