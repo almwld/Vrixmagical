@@ -136,6 +136,7 @@ class VrixSoftBodySceneRuntime {
   bool get isDisposed => _disposed;
   int get coupledSteps => coupling.coupledSteps;
   int get activeContactCount => coupling.activeContactCount;
+  List<String> get activeContactBodyIds => coupling.activeContactBodyIds;
   int get lastAppliedReactionCount => coupling.lastAppliedReactionCount;
   Vector3 get lastAppliedReactionImpulse => coupling.lastAppliedReactionImpulse;
   Vector3 get lastContactNormalWorld => coupling.lastContactNormalWorld;
