@@ -415,6 +415,31 @@ class _ArSceneScreenState extends State<ArSceneScreen>
 
       final modelExtension =
           widget.modelPath?.split('.').last.toLowerCase();
+      final sourceTransform = widget.objectIdentity?.transform;
+      final initialTransform = sourceTransform == null
+          ? Matrix4.compose(
+              Vector3(0, 0.16, 0),
+              Quaternion.identity(),
+              Vector3.all(0.12),
+            )
+          : Matrix4.compose(
+              Vector3(
+                sourceTransform.position[0],
+                sourceTransform.position[1],
+                sourceTransform.position[2],
+              ),
+              Quaternion(
+                sourceTransform.rotation[0],
+                sourceTransform.rotation[1],
+                sourceTransform.rotation[2],
+                sourceTransform.rotation[3],
+              )..normalize(),
+              Vector3(
+                sourceTransform.scale[0],
+                sourceTransform.scale[1],
+                sourceTransform.scale[2],
+              ),
+            );
       final node = ARNode(
         type: widget.modelPath == null
             ? NodeType.webGLB
@@ -422,8 +447,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
                 ? NodeType.fileSystemAppSupportGLTF2
                 : NodeType.fileSystemAppFolderGLB,
         uri: widget.modelPath ?? _sampleModel,
-        position: Vector3(0, 0.16, 0),
-        scale: Vector3(0.12, 0.12, 0.12),
+        transformation: initialTransform,
       );
       createdNode = node;
       final added = await objects.addNode(node, planeAnchor: anchor);
@@ -499,9 +523,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
               anchorTransform.getTranslation() - planeNormal * 0.025,
             );
           final bodyTransform = Matrix4.copy(anchorTransform)
-            ..setTranslation(
-              anchorTransform.getTranslation() + planeNormal * 0.16,
-            );
+            ..multiply(node.transform);
           physics.addStaticBox(
             id: floorBodyId,
             worldTransform: floorTransform,
@@ -509,10 +531,11 @@ class _ArSceneScreenState extends State<ArSceneScreen>
             friction: 0.9,
           );
 
+          final nodeScale = node.scale;
           final halfExtents = Vector3(
-            profile.halfExtents[0],
-            profile.halfExtents[1],
-            profile.halfExtents[2],
+            profile.halfExtents[0] * nodeScale.x,
+            profile.halfExtents[1] * nodeScale.y,
+            profile.halfExtents[2] * nodeScale.z,
           );
           final hullVertices = <Vector3>[
             for (final x in [-halfExtents.x, halfExtents.x])
@@ -535,7 +558,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
                 physics.addStaticSphere(
                   id: dynamicBodyId,
                   worldTransform: bodyTransform,
-                  radius: profile.radius,
+                  radius: profile.radius * (nodeScale.x > nodeScale.z ? nodeScale.x : nodeScale.z),
                   friction: profile.friction,
                   restitution: profile.restitution,
                 );
@@ -544,7 +567,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
                   id: dynamicBodyId,
                   worldTransform: bodyTransform,
                   radius: profile.radius,
-                  halfHeight: profile.halfHeight,
+                  halfHeight: profile.halfHeight * nodeScale.y,
                   friction: profile.friction,
                   restitution: profile.restitution,
                 );
