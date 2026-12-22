@@ -21,7 +21,7 @@ Depth-image intrinsics are now derived from the same ARCore `imageIntrinsics` us
 
 ## Reconstruction and simulation status
 
-The source now implements a bounded RGB-D reconstruction path: it reloads persisted synchronized frames, aligns depth and masks, projects masked points, fuses them into voxels, creates a voxel-derived surface, exports GLB 2.0, and bakes a static Jolt triangle-mesh collider. A structured tetrahedral volume is also generated from the fused occupancy and returned as `SoftBodyMeshData`.
+The source now implements a bounded RGB-D reconstruction path: it reloads persisted synchronized frames, aligns depth and masks, projects masked points, fuses them into voxels, creates a voxel-derived surface, exports GLB 2.0, and generates a structured tetrahedral volume returned as `SoftBodyMeshData`. `ReconstructedVoxelMesh.bakeStaticCollider` and `PhysicsSceneService.addStaticMesh` provide a static triangle-mesh cooking path, but the current scan screen does not register that static collider; its live deformable contact path uses a bounded kinematic convex sensor proxy.
 
 The scan screen creates the native `VrixSoftBodyFfiEngine` body through `VrixSoftBodySceneRuntime`, creates a Jolt kinematic sensor proxy, and uploads the initial surface to the existing AR renderer. A frame ticker advances Jolt and XPBD in a fixed sequence, uploads updated deformable vertices, and updates the visible contact probe. XPBD reaction forces are mapped back to point impulses on dynamic Jolt bodies. The manifest's `solverIntegrated` field remains a conservative artifact-level validation flag; it is not used as a claim of physical-device certification.
 
@@ -61,7 +61,7 @@ The Android bridge and Flutter consumer are now wired in source. The CI workflow
 ## Implemented reconstruction code (November 2026)
 
 - `lib/services/object_scan_reconstruction_service.dart` reads persisted RGB-D/mask/pose data and generates world-space masked points across depth-capable views.
-- `lib/services/voxel_mesh_reconstruction.dart` builds a bounded exposed-voxel mesh, exports GLB 2.0 POSITION/NORMAL/index buffers, and exposes a Jolt static triangle-mesh collider bake method.
+- `lib/services/voxel_mesh_reconstruction.dart` builds a bounded exposed-voxel mesh, exports GLB 2.0 POSITION/NORMAL/index buffers, and exposes a Jolt static triangle-mesh collider bake method. That bake method is not currently called by the scan-screen runtime.
 - `test/voxel_mesh_reconstruction_test.dart` covers a dense voxel block, sparse/over-budget rejection and GLB header/length.
 - The scan screen exposes reconstruction after the capture session is completed and retains the Jolt world while the scan screen is active.
 - Remaining: higher-quality TSDF/Poisson/BPA reconstruction, watertightness/normal validation on real scans, collider simplification, contact-quality tuning, and physical-device performance/thermal acceptance.
@@ -70,7 +70,7 @@ The Android bridge and Flutter consumer are now wired in source. The CI workflow
 ## Tetrahedral volume and indexed boundary (follow-up)
 
 - `lib/services/voxel_tetrahedralizer.dart` now creates a conforming structured tetrahedral volume from the fused occupied voxels: six tetrahedra per voxel, shared lattice vertices, a shared-face incidence map, rejection of non-manifold faces, non-zero rest-volume checks, and centering into object-local metres for the XPBD contract.
-- The boundary is extracted from singly incident tetrahedral faces, oriented outward using each element's opposite vertex, and exported as an indexed surface. The same indexed boundary is used by the static Jolt collider path.
+- The boundary is extracted from singly incident tetrahedral faces, oriented outward using each element's opposite vertex, and exported as an indexed surface. The indexed boundary feeds the XPBD deformable renderer; static Jolt mesh baking is available as a separate API but is not wired into the live scan runtime.
 - `test/voxel_tetrahedralizer_test.dart` checks one-voxel and adjacent-voxel topology, boundary counts, volume validation, and budget rejection.
 - The scan manifest records tetrahedral element counts and min/max six-volume. `solverIntegrated` remains false in the manifest because a generated mesh/runtime session is not equivalent to a validated Jolt↔XPBD coupled simulation.
 
@@ -99,3 +99,10 @@ The native XPBD backend exposes per-vertex unilateral surface-contact constraint
 The native host smoke test now exercises a penetrating vertex against a plane, checks finite state/non-penetration, and verifies a finite reaction force.
 
 **Current coupling boundary:** `CoupledSoftBodyPhysics` now queries the Jolt sensor proxy each frame, maps overlap points/normals into XPBD-local coordinates, retains up to four stable rigid-body contact slots per XPBD vertex, clears stale slots, and applies each XPBD reaction as a point impulse to dynamic Jolt bodies. The proxy is rebuilt from bounded samples of the live XPBD surface. This is a source-integrated two-way coupling path, but it is not a full deformable collision manifold or a device-validated physical solver. Complex contact stability, mesh/collider quality and device performance still need qualification.
+
+
+## Follow-up hardening (2026-12-22)
+
+- Session filename validation now rejects a single backslash as well as forward slashes and non-flat path components, closing the remaining Windows-style path separator case.
+- GLB vertex normals are accumulated from unnormalized triangle cross products and normalized per vertex, producing area-weighted normals instead of allowing the last adjacent triangle to overwrite the normal.
+- The current scan contact proxy remains a bounded kinematic convex hull (up to 4,096 sampled vertices); it is not a cooked deforming triangle-mesh collider. Imported GLB source geometry is not yet decoded into per-asset Jolt collider geometry.
