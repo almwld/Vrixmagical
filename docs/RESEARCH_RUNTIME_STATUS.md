@@ -29,7 +29,7 @@ The runtime uses the standalone Jolt FFI package rather than a renderer-coupled 
 - The AR bridge converts body poses into anchor-local matrices. Tracking drift, anchor relocalization and interaction races need real-device tests.
 - Transform hand-off uses Jolt's body interface to update position/rotation in place, preserving connected joints. Velocity is reset by default after a user drag.
 - RGB-D scanning, voxel reconstruction, tetrahedral XPBD deformation, live AR mesh upload and two-way Jolt↔XPBD point-impulse feedback are source-integrated in the scan screen. High-quality surface reconstruction, complex contact stability and device qualification remain pending.
-- Fluids and AR depth occlusion remain unimplemented. The hand-mirror camera callback now uses `FrameRequestGate`, the MediaPipe result timestamp, and a timeout watchdog. A late result from an expired request is discarded rather than releasing or overwriting a newer request.
+- Fluids and AR depth occlusion remain unimplemented. The hand-mirror camera callback now uses `FrameRequestGate`, the MediaPipe result timestamp, and a timeout watchdog. A late result from an expired request is discarded rather than releasing or overwriting a newer request. `AdaptivePerformanceGovernor` measures request latency and changes the next-frame sampling interval (high/balanced/low) without changing model quality mid-inference.
 
 ## Required production acceptance gates
 
