@@ -388,13 +388,18 @@ class _ArObjectScanScreenState extends State<ArObjectScanScreen> {
       _status = 'جارٍ دمج RGB-D وبناء XPBD وربطه بتصادمات Jolt وتجهيز سطح AR…';
     });
 
-    final physics = PhysicsSceneService();
+    PhysicsSceneService? physics;
     VrixSoftBodySceneRuntime? candidateRuntime;
     String? pendingMeshId;
     String? pendingProbeMeshId;
     var pendingMeshAdded = false;
     var pendingProbeMeshAdded = false;
     try {
+      // Keep native initialization inside the guarded transaction. A missing
+      // Jolt ABI/library must still release the busy state and report a usable
+      // error instead of escaping before the cleanup/finally handlers.
+      final scene = PhysicsSceneService();
+      physics = scene;
       final result = await const ObjectScanReconstructionService()
           .reconstruct(store.snapshot);
       final origin = result.tetrahedralization.originWorldMeters;
@@ -405,13 +410,13 @@ class _ArObjectScanScreenState extends State<ArObjectScanScreen> {
       );
       candidateRuntime = VrixSoftBodySceneRuntime.fromReconstruction(
         reconstruction: result,
-        scene: physics,
+        scene: scene,
         objectId: store.id,
         worldTransform: worldTransform,
       );
       final initialFrame = candidateRuntime.advance(1 / 60);
       final probe = _spawnCouplingProbe(
-        physics: physics,
+        physics: scene,
         runtime: candidateRuntime,
         scanId: store.id,
       );
@@ -465,7 +470,7 @@ class _ArObjectScanScreenState extends State<ArObjectScanScreen> {
       _handXpbdBridge = null;
       _softBodyRuntime = candidateRuntime;
       candidateRuntime = null;
-      _physicsScene = physics;
+      _physicsScene = scene;
       _softBodyWorldTransform = worldTransform;
       _deformableMeshId = pendingMeshId;
       pendingMeshId = null;
@@ -540,7 +545,7 @@ class _ArObjectScanScreenState extends State<ArObjectScanScreen> {
         } catch (_) {}
       }
       candidateRuntime?.dispose();
-      physics.dispose();
+      physics?.dispose();
       if (mounted) {
         setState(() {
           _error = error.toString();
