@@ -838,18 +838,6 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     ),
   );
 }
-, caseSensitive: false), '')),
-        meshPath: widget.modelPath ?? _sampleModel,
-        physics: const PhysicsProfile(
-          mass: 1,
-          collider: ColliderShape.box,
-          halfExtents: [0.07, 0.06, 0.09],
-          friction: 0.65,
-          restitution: 0.08,
-        ),
-        tags: const ['duck', 'bird', 'sample', 'movable'],
-        metadata: const {'assetKind': 'sample', 'format': 'glb'},
-      );
 
       var physics = _physics;
       if (physics == null) {
