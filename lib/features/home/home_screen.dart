@@ -13,20 +13,43 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int index = 0;
+  late final List<Widget?> _pages;
 
-  static const pages = [
-    _OverviewTab(),
-    StudioScreen(),
-    ObjectLibraryScreen(),
-    SettingsScreen(),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    // Keep the first frame lightweight. In particular, opening the object
+    // catalog touches application storage and should not run during cold start.
+    _pages = [const _OverviewTab(), null, null, null];
+  }
+
+  Widget _pageAt(int page) {
+    final existing = _pages[page];
+    if (existing != null) return existing;
+    final created = switch (page) {
+      1 => const StudioScreen(),
+      2 => const ObjectLibraryScreen(),
+      3 => const SettingsScreen(),
+      _ => const _OverviewTab(),
+    };
+    _pages[page] = created;
+    return created;
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(child: IndexedStack(index: index, children: pages)),
+    body: SafeArea(
+      child: IndexedStack(
+        index: index,
+        children: List.generate(_pages.length, _pageAt),
+      ),
+    ),
     bottomNavigationBar: NavigationBar(
       selectedIndex: index,
-      onDestinationSelected: (value) => setState(() => index = value),
+      onDestinationSelected: (value) => setState(() {
+        index = value;
+        _pageAt(value);
+      }),
       destinations: const [
         NavigationDestination(
           icon: Icon(Icons.space_dashboard_outlined),
