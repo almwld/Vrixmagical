@@ -71,6 +71,7 @@ class _ObjectLibraryScreenState extends State<ObjectLibraryScreen> {
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => ArSceneScreen(
         modelPath: isGltf ? asset.object.meshPath : path,
+        objectIdentity: asset.object,
       ),
     ));
   }
