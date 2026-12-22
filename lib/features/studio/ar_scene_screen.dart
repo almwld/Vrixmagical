@@ -379,6 +379,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     if (physics == null || physics.isDisposed) return;
     for (final asset in _placed) {
       if (asset.node.name != nodeName) continue;
+      if (asset.bodyId.isEmpty) break;
       final worldTransform = Matrix4.copy(asset.anchorWorldTransform)
         ..multiply(localTransform);
       physics.setBodyWorldTransform(asset.bodyId, worldTransform);
@@ -675,8 +676,8 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   Future<void> _removeLast() async {
     if (_placed.isEmpty) return;
     final asset = _placed.removeLast();
-    _physics?.removeBody(asset.bodyId);
-    _physics?.removeBody(asset.floorBodyId);
+    if (asset.bodyId.isNotEmpty) _physics?.removeBody(asset.bodyId);
+    if (asset.floorBodyId.isNotEmpty) _physics?.removeBody(asset.floorBodyId);
     _manuallyControlledNodes.remove(asset.node.name);
     await _objects?.removeNode(asset.node);
     await _anchors?.removeAnchor(asset.anchor);
