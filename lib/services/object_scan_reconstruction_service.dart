@@ -143,9 +143,15 @@ class ObjectScanReconstructionService {
       final maskFile = _sessionFile(session.directory, view['mask'], 'mask');
       final maskBytes = await maskFile.readAsBytes();
       final codec = await ui.instantiateImageCodec(maskBytes);
-      final imageFrame = await codec.getNextFrame();
-      final maskImage = imageFrame.image;
+      ui.Image? maskImage;
       try {
+        final imageFrame = await codec.getNextFrame();
+        maskImage = imageFrame.image;
+        if (maskImage.width > 12000 ||
+            maskImage.height > 12000 ||
+            maskImage.width * maskImage.height > 16000000) {
+          throw const FormatException('Decoded segmentation mask exceeds the image budget.');
+        }
         final rgba = await maskImage.toByteData(format: ui.ImageByteFormat.rawRgba);
         if (rgba == null) throw StateError('Unable to decode a saved segmentation mask.');
         final alpha = Uint8List(maskImage.width * maskImage.height);
@@ -168,7 +174,7 @@ class ObjectScanReconstructionService {
           pixelStride: pixelStride,
         ));
       } finally {
-        maskImage.dispose();
+        maskImage?.dispose();
         codec.dispose();
       }
       depthViews++;
