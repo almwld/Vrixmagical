@@ -49,7 +49,7 @@ Small demos and academic prototypes that implement only edge stretch/volume cons
 ### Stage 2 limitations that remain explicit
 
 - Current native body creation assigns lumped masses from tetrahedral density; per-vertex pinned masses and heterogeneous material regions are not yet exposed in the Dart contract.
-- The current contact boundary does not yet exchange deformable contact impulses with Jolt. Jolt remains the rigid scene owner; deformable-vs-rigid coupling is a later integration stage.
+- The source now includes `CoupledSoftBodyPhysics`: a bounded kinematic Jolt sensor proxy, deterministic four-slot per-vertex overlap contacts, XPBD reaction-force readback and point impulses applied to dynamic Jolt bodies. Complex contact manifold fidelity and stable device behaviour remain qualification work.
 - The solver's native host regression must pass and Android NDK packaging must pass before this stage is considered build-verified. Physical performance and thermal behaviour remain unverified until tested on LG V60/LG Wing.
 
 ## Frozen VRIX adapter contracts
@@ -86,5 +86,5 @@ Implemented in `lib/domain/soft_body_contract.dart`:
 
 - Stage 1 contracts and the first native XPBD/FEM adapter are now implemented in the feature branch; CI evidence is pending.
 - The upstream source is pinned and fetched reproducibly rather than copied into the app source tree; the exact MIT notice is retained.
-- Tetrahedralizer selection, MediaPipe/ARCore interaction bridge, GPU deformation, Jolt deformable-contact coupling and organic response remain pending.
+- The bounded voxel tetrahedralizer, ARCore/MediaPipe scan path, live AR deformable-mesh upload and Jolt↔XPBD reaction coupling are source-integrated. Higher-quality tetrahedralization/surface reconstruction, complex-contact stability, dynamic collider refresh, and organic secondary motion remain pending.
 - Do not mark native integration as production-ready until native CTest, Flutter tests, Android NDK packaging and device benchmarks all pass.
