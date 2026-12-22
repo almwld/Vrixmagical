@@ -96,9 +96,6 @@ class ObjectScanView {
         throw const FormatException('A synchronized frame must provide its trusted camera pose.');
       }
     }
-    if (maskPng.length < 8) {
-      throw const FormatException('A non-empty PNG foreground mask is required.');
-    }
     if (!promptX.isFinite || !promptY.isFinite ||
         promptX < 0 || promptX > 1 || promptY < 0 || promptY > 1) {
       throw const FormatException('The segmentation prompt must be normalized.');
