@@ -32,7 +32,7 @@ class _ObjectLibraryScreenState extends State<ObjectLibraryScreen> {
     try {
       final selection = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: const ['glb'],
+        allowedExtensions: const ['glb', 'gltf'],
       );
       final path = selection?.path;
       if (path == null) return;
@@ -120,7 +120,7 @@ class _ObjectLibraryScreenState extends State<ObjectLibraryScreen> {
           title: const Text('مكتبة الأصول'),
           actions: [
             IconButton(
-              tooltip: 'استيراد GLB',
+              tooltip: 'استيراد GLB / GLTF',
               onPressed: _importing ? null : _importModel,
               icon: _importing
                   ? const SizedBox(
