@@ -476,48 +476,138 @@ class _ArSceneScreenState extends State<ArSceneScreen>
         }
       }
       if (physics != null && !physics.isDisposed) {
-        floorBodyId = 'floor_${node.name}';
-        dynamicBodyId = 'body_${node.name}';
+        final profile = identity.physics;
+        final hasCookedCollider = profile.collider != ColliderShape.none &&
+            profile.collider != ColliderShape.triangleMesh;
+        if (hasCookedCollider) {
+          floorBodyId = 'floor_${node.name}';
+          dynamicBodyId = 'body_${node.name}';
 
-        final planeNormal = Vector3(
-          anchorTransform[4],
-          anchorTransform[5],
-          anchorTransform[6],
-        );
-        if (planeNormal.length2 > 1e-8) {
-          planeNormal.normalize();
-        } else {
-          planeNormal.setValues(0, 1, 0);
+          final planeNormal = Vector3(
+            anchorTransform[4],
+            anchorTransform[5],
+            anchorTransform[6],
+          );
+          if (planeNormal.length2 > 1e-8) {
+            planeNormal.normalize();
+          } else {
+            planeNormal.setValues(0, 1, 0);
+          }
+
+          final floorTransform = Matrix4.copy(anchorTransform)
+            ..setTranslation(
+              anchorTransform.getTranslation() - planeNormal * 0.025,
+            );
+          final bodyTransform = Matrix4.copy(anchorTransform)
+            ..setTranslation(
+              anchorTransform.getTranslation() + planeNormal * 0.16,
+            );
+          physics.addStaticBox(
+            id: floorBodyId,
+            worldTransform: floorTransform,
+            halfExtents: Vector3(2, 0.025, 2),
+            friction: 0.9,
+          );
+
+          final halfExtents = Vector3(
+            profile.halfExtents[0],
+            profile.halfExtents[1],
+            profile.halfExtents[2],
+          );
+          final hullVertices = <Vector3>[
+            for (final x in [-halfExtents.x, halfExtents.x])
+              for (final y in [-halfExtents.y, halfExtents.y])
+                for (final z in [-halfExtents.z, halfExtents.z])
+                  Vector3(x, y, z),
+          ];
+
+          if (profile.isStatic) {
+            switch (profile.collider) {
+              case ColliderShape.box:
+                physics.addStaticBox(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  halfExtents: halfExtents,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                );
+              case ColliderShape.sphere:
+                physics.addStaticSphere(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  radius: profile.radius,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                );
+              case ColliderShape.capsule:
+                physics.addStaticCapsule(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  radius: profile.radius,
+                  halfHeight: profile.halfHeight,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                );
+              case ColliderShape.convexHull:
+                physics.addStaticConvexHull(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  vertices: hullVertices,
+                  friction: profile.friction,
+                );
+              case ColliderShape.triangleMesh:
+              case ColliderShape.none:
+                break;
+            }
+          } else {
+            switch (profile.collider) {
+              case ColliderShape.box:
+                physics.addDynamicBox(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  halfExtents: halfExtents,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                  mass: profile.mass,
+                  continuous: profile.continuous,
+                );
+              case ColliderShape.sphere:
+                physics.addDynamicSphere(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  radius: profile.radius,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                  mass: profile.mass,
+                  continuous: profile.continuous,
+                );
+              case ColliderShape.capsule:
+                physics.addDynamicCapsule(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  radius: profile.radius,
+                  halfHeight: profile.halfHeight,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                  mass: profile.mass,
+                  continuous: profile.continuous,
+                );
+              case ColliderShape.convexHull:
+                physics.addDynamicConvexHull(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  vertices: hullVertices,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                  mass: profile.mass,
+                  continuous: profile.continuous,
+                );
+              case ColliderShape.triangleMesh:
+              case ColliderShape.none:
+                break;
+            }
+          }
         }
-
-        final floorTransform = Matrix4.copy(anchorTransform)
-          ..setTranslation(
-            anchorTransform.getTranslation() - planeNormal * 0.025,
-          );
-        final bodyTransform = Matrix4.copy(anchorTransform)
-          ..setTranslation(
-            anchorTransform.getTranslation() + planeNormal * 0.16,
-          );
-
-        physics.addStaticBox(
-          id: floorBodyId,
-          worldTransform: floorTransform,
-          halfExtents: Vector3(2, 0.025, 2),
-          friction: 0.9,
-        );
-        physics.addDynamicBox(
-          id: dynamicBodyId,
-          worldTransform: bodyTransform,
-          halfExtents: Vector3(
-            identity.physics.halfExtents[0],
-            identity.physics.halfExtents[1],
-            identity.physics.halfExtents[2],
-          ),
-          friction: identity.physics.friction,
-          restitution: identity.physics.restitution,
-          mass: identity.physics.mass,
-          continuous: identity.physics.continuous,
-        );
       }
 
       if (!mounted) return;
@@ -534,7 +624,13 @@ class _ArSceneScreenState extends State<ArSceneScreen>
         );
         _status = physics == null
             ? 'تم تثبيت ${identity.displayName} · محرك الفيزياء غير متاح.'
-            : 'تم تثبيت ${identity.displayName} · تصادم وجاذبية Jolt مفعّلان.';
+            : dynamicBodyId == null
+                ? identity.physics.collider == ColliderShape.none
+                    ? 'تم تثبيت ${identity.displayName} · دون مصادم فيزيائي.'
+                    : 'تم تثبيت ${identity.displayName} · يحتاج مصادم المثلثات إلى هندسة Mesh مطبوخة.'
+                : identity.physics.isStatic
+                    ? 'تم تثبيت ${identity.displayName} · مصادم Jolt ثابت.'
+                    : 'تم تثبيت ${identity.displayName} · تصادم وجاذبية Jolt مفعّلان.';
       });
     } catch (error) {
       if (dynamicBodyId != null) _physics?.removeBody(dynamicBodyId);
