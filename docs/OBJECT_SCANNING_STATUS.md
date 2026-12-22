@@ -114,3 +114,10 @@ The native host smoke test now exercises a penetrating vertex against a plane, c
 - Reconstruction now validates the manifest schema, session identity, captured status and declared view count before reading any stored frame. Each reconstructed RGB-D frame is explicitly validated against the synchronized pose, timestamps, intrinsics and depth payload contract.
 - Initial scan-session creation rolls back its newly created directory if the first manifest cannot be committed.
 - Catalog import and deletion now reject a single backslash in model and dependency paths, in addition to the existing traversal and URI checks.
+
+
+## Capture payload validation follow-up (2026-12-22)
+
+- Captured source and mask dimensions are capped by a 16-megapixel pixel budget in addition to per-axis limits.
+- Foreground masks are checked for the PNG signature, IHDR marker and declared dimensions before storage. Reconstruction repeats the PNG header and allocation-budget checks before asking the image codec to decode persisted mask bytes.
+- Mask image codecs and decoded images are now released through a finally path even when decoding or alignment fails.
