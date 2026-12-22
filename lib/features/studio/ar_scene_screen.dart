@@ -532,13 +532,17 @@ class _ArSceneScreenState extends State<ArSceneScreen>
           );
 
           final nodeScale = node.scale;
+          final physicsScale = sourceIdentity == null
+              ? Vector3.all(1)
+              : nodeScale;
           final halfExtents = Vector3(
-            profile.halfExtents[0] * nodeScale.x,
-            profile.halfExtents[1] * nodeScale.y,
-            profile.halfExtents[2] * nodeScale.z,
+            profile.halfExtents[0] * physicsScale.x,
+            profile.halfExtents[1] * physicsScale.y,
+            profile.halfExtents[2] * physicsScale.z,
           );
-          final radialScale =
-              nodeScale.x > nodeScale.z ? nodeScale.x : nodeScale.z;
+          final radialScale = physicsScale.x > physicsScale.z
+              ? physicsScale.x
+              : physicsScale.z;
           final hullVertices = <Vector3>[
             for (final x in [-halfExtents.x, halfExtents.x])
               for (final y in [-halfExtents.y, halfExtents.y])
@@ -569,7 +573,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
                   id: dynamicBodyId,
                   worldTransform: bodyTransform,
                   radius: profile.radius * radialScale,
-                  halfHeight: profile.halfHeight * nodeScale.y,
+                  halfHeight: profile.halfHeight * physicsScale.y,
                   friction: profile.friction,
                   restitution: profile.restitution,
                 );
