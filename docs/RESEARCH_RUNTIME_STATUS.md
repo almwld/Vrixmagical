@@ -1,6 +1,6 @@
 # Physics and Research Runtime Acceptance Status
 
-Updated for `feature/production-jolt-physics`.
+Updated for the unified `feat/interaction-tick-path-constraints` runtime.
 
 ## Physics implementation
 
@@ -11,8 +11,8 @@ Updated for `feature/production-jolt-physics`.
 | Collider shapes | Box, sphere, capsule, dynamic convex hull and static triangle mesh | Automatic GLB mesh extraction, compound collider authoring and per-asset collider import not yet wired |
 | Contact response | Jolt broadphase/narrowphase, friction, restitution and sleeping | Scene-specific material tuning and contact regression tests pending |
 | Continuous collision | Jolt linear-cast motion quality for fast dynamic bodies | High-speed tunneling test matrix pending |
-| Sensors/events | Sensor bodies; buffered contact begin/end, sensor begin/end and activation events | App-specific gameplay consumers are not yet wired |
-| Spatial queries | Batched Jolt raycast, overlap and box shape-cast hits with layer masks and ignore-body support | GLB mesh query authoring and query performance profiling pending |
+| Sensors/events | Sensor bodies; buffered contact begin/end, sensor begin/end and activation events | Soft-body sensor proxy consumes overlap queries; general gameplay event consumers remain limited |
+| Spatial queries | Batched Jolt raycast, overlap, body-overlap and box shape-cast hits with layer masks and ignore-body support | GLB mesh query authoring and query performance profiling pending |
 | Constraints | Fixed, point, hinge, slider, distance and six-DOF joints; hinge/slider motors and limits | Constraint stress/limit regression tests pending |
 | Fixed stepping | Bounded 60 Hz accumulator, capped substeps, native collision substeps | Frame-time profiling on target hardware pending |
 | AR synchronization | Batch active-body pose reads -> anchor-local ARNode transforms; 30 Hz thresholded platform writes; drag/rotate hand-off | Physical coordinate/scale calibration and frame-time profiling pending |
@@ -26,7 +26,8 @@ The runtime uses the standalone Jolt FFI package rather than a renderer-coupled 
 - A tapped AR plane is represented by a finite static box. Plane extent estimation, tracked-plane updates and anchor-loss recovery still need device-level validation.
 - The AR bridge converts body poses into anchor-local matrices. Tracking drift, anchor relocalization and interaction races need real-device tests.
 - Transform hand-off uses Jolt's body interface to update position/rotation in place, preserving connected joints. Velocity is reset by default after a user drag.
-- Soft bodies, fluids, AR depth occlusion and scene reconstruction remain separate unimplemented systems.
+- RGB-D scanning, voxel reconstruction, tetrahedral XPBD deformation, live AR mesh upload and two-way Jolt↔XPBD point-impulse feedback are source-integrated in the scan screen. High-quality surface reconstruction, complex contact stability and device qualification remain pending.
+- Fluids and AR depth occlusion remain unimplemented. The hand-mirror camera callback still uses a local single-flight guard; a callback-correlation-safe timeout/recovery adapter is not yet wired.
 
 ## Required production acceptance gates
 
