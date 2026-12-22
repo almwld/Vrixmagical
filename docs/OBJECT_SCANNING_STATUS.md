@@ -106,3 +106,11 @@ The native host smoke test now exercises a penetrating vertex against a plane, c
 - Session filename validation now rejects a single backslash as well as forward slashes and non-flat path components, closing the remaining Windows-style path separator case.
 - GLB vertex normals are accumulated from unnormalized triangle cross products and normalized per vertex, producing area-weighted normals instead of allowing the last adjacent triangle to overwrite the normal.
 - The current scan contact proxy remains a bounded kinematic convex hull (up to 4,096 sampled vertices); it is not a cooked deforming triangle-mesh collider. Imported GLB source geometry is not yet decoded into per-asset Jolt collider geometry.
+
+
+## Runtime and catalog follow-up (2026-12-22)
+
+- Deformable contact assignment now builds a per-step spatial hash of XPBD vertices and searches only the 27 neighboring cells around each Jolt overlap point. This replaces a full linear vertex scan per overlap while preserving exact nearest-vertex selection within the configured contact radius.
+- Reconstruction now validates the manifest schema, session identity, captured status and declared view count before reading any stored frame. Each reconstructed RGB-D frame is explicitly validated against the synchronized pose, timestamps, intrinsics and depth payload contract.
+- Initial scan-session creation rolls back its newly created directory if the first manifest cannot be committed.
+- Catalog import and deletion now reject a single backslash in model and dependency paths, in addition to the existing traversal and URI checks.
