@@ -7,7 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mediapipe_vision/mediapipe_vision.dart';
 
 import '../../app/app_theme.dart';
-import '../../services/research_runtime.dart' show FrameRequestGate;
+import '../../services/research_runtime.dart'
+    show AdaptivePerformanceGovernor, FrameRequestGate, PerformanceTier;
 import 'hand_gesture_math.dart';
 
 class HandMirrorScreen extends StatefulWidget {
@@ -28,9 +29,12 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
   final FrameRequestGate _frameGate = FrameRequestGate(
     timeout: const Duration(seconds: 2),
   );
+  final AdaptivePerformanceGovernor _performanceGovernor =
+      AdaptivePerformanceGovernor();
   Timer? _frameWatchdog;
   int? _pendingGeneration;
   int? _pendingTimestamp;
+  DateTime? _pendingStartedAt;
   bool _pinching = false;
   final PinchGesture _pinchGesture = PinchGesture();
   Offset? _indexPosition;
@@ -106,7 +110,12 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
     final landmarker = _landmarker;
     if (_shuttingDown || landmarker == null || _frameGate.isBusy) return;
     _frameNumber++;
-    if (_frameNumber % 3 != 0) return;
+    final sampleEvery = switch (_performanceGovernor.tier) {
+      PerformanceTier.high => 2,
+      PerformanceTier.balanced => 3,
+      PerformanceTier.low => 5,
+    };
+    if (_frameNumber % sampleEvery != 0) return;
 
     final now = DateTime.now();
     final generation = _frameGate.tryStart(now);
@@ -116,12 +125,15 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
     _lastTimestamp = timestamp > _lastTimestamp ? timestamp : _lastTimestamp + 1;
     _pendingGeneration = generation;
     _pendingTimestamp = _lastTimestamp;
+    _pendingStartedAt = now;
     final rotation = _camera?.description.sensorOrientation ?? 0;
     _frameWatchdog?.cancel();
     _frameWatchdog = Timer(const Duration(seconds: 2, milliseconds: 100), () {
       if (!_frameGate.recoverIfStale(DateTime.now())) return;
+      _performanceGovernor.recordFrame(const Duration(seconds: 2));
       _pendingGeneration = null;
       _pendingTimestamp = null;
+      _pendingStartedAt = null;
       if (!mounted || _shuttingDown) return;
       setState(() {
         _pinchGesture.reset();
@@ -158,6 +170,7 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
     _frameGate.reset();
     _pendingGeneration = null;
     _pendingTimestamp = null;
+    _pendingStartedAt = null;
   }
 
   void _onHandResult(HandLandmarkerResult result) {
@@ -171,10 +184,15 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
       // overwrite the state of a newer in-flight frame.
       return;
     }
+    final startedAt = _pendingStartedAt;
+    if (startedAt != null) {
+      _performanceGovernor.recordFrame(DateTime.now().difference(startedAt));
+    }
     _frameWatchdog?.cancel();
     _frameWatchdog = null;
     _pendingGeneration = null;
     _pendingTimestamp = null;
+    _pendingStartedAt = null;
     if (!mounted || _shuttingDown) return;
     if (result.handLandmarks.isEmpty) {
       setState(() {
