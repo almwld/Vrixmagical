@@ -171,6 +171,7 @@ class ObjectLibraryStore {
     await destinationDirectory.create(recursive: true);
 
     final destination = File('${destinationDirectory.path}/$originalName');
+    var dependencyCount = 0;
     try {
       if (extension == 'gltf') {
         final document = jsonDecode(await source.readAsString());
@@ -208,6 +209,7 @@ class ObjectLibraryStore {
             dependencies.add(segments.join(Platform.pathSeparator));
           }
         }
+        dependencyCount = dependencies.length;
         for (final relativeDependency in dependencies) {
           final dependency = File(
             '${source.parent.path}/$relativeDependency',
@@ -242,7 +244,7 @@ class ObjectLibraryStore {
         metadata: <String, Object>{
           'userProvided': true,
           'format': extension,
-          'dependencyCount': extension == 'gltf' ? _gltfDependencyCount(source) : 0,
+          'dependencyCount': dependencyCount,
         },
       );
       final asset = CatalogAsset(
@@ -272,28 +274,6 @@ class ObjectLibraryStore {
         // Best-effort cleanup; no catalog entry is committed on failure.
       }
       rethrow;
-    }
-  }
-
-  int _gltfDependencyCount(File source) {
-    // The manifest metadata is informational only; dependency copying is
-    // performed from the parsed document in importModel.
-    try {
-      final document = jsonDecode(source.readAsStringSync());
-      if (document is! Map) return 0;
-      var count = 0;
-      for (final section in ['buffers', 'images']) {
-        final entries = document[section];
-        if (entries is List) {
-          count += entries.where((entry) =>
-              entry is Map &&
-              entry['uri'] is String &&
-              !(entry['uri'] as String).startsWith('data:')).length;
-        }
-      }
-      return count;
-    } catch (_) {
-      return 0;
     }
   }
 
