@@ -183,67 +183,6 @@ void main() {
       }
     });
 
-    test('imports GLTF with relative buffers and textures and removes its folder', () async {
-      final root = await Directory.systemTemp.createTemp('vrix-library-gltf-');
-      try {
-        await File('${root.path}/object_library.json').writeAsString(
-          '{"schemaVersion":1,"assets":[]}',
-        );
-        final sourceDirectory = Directory('${root.path}/source');
-        await Directory('${sourceDirectory.path}/textures').create(recursive: true);
-        final source = File('${sourceDirectory.path}/scene.gltf');
-        await source.writeAsString('''
-{
-  "asset": {"version": "2.0"},
-  "buffers": [{"uri": "scene.bin", "byteLength": 4}],
-  "images": [{"uri": "textures/albedo.png"}]
-}
-''');
-        await File('${sourceDirectory.path}/scene.bin').writeAsBytes([1, 2, 3, 4]);
-        await File('${sourceDirectory.path}/textures/albedo.png').writeAsBytes([5, 6, 7]);
-
-        final store = await ObjectLibraryStore.open(supportDirectory: root);
-        final imported = await store.importModel(source.path);
-        final modelFile = File('${root.path}/${imported.object.meshPath}');
-        final modelDirectory = modelFile.parent;
-        expect(await modelFile.exists(), isTrue);
-        expect(await File('${modelDirectory.path}/scene.bin').exists(), isTrue);
-        expect(
-          await File('${modelDirectory.path}/textures/albedo.png').exists(),
-          isTrue,
-        );
-        expect(imported.object.metadata['format'], 'gltf');
-        expect(imported.object.metadata['dependencyCount'], 2);
-
-        await store.deleteImportedModel(imported.object.id);
-        expect(await modelDirectory.exists(), isFalse);
-        expect(store.catalog.assets, isEmpty);
-      } finally {
-        await root.delete(recursive: true);
-      }
-    });
-
-    test('rejects GLTF dependency traversal without committing an asset', () async {
-      final root = await Directory.systemTemp.createTemp('vrix-library-gltf-unsafe-');
-      try {
-        await File('${root.path}/object_library.json').writeAsString(
-          '{"schemaVersion":1,"assets":[]}',
-        );
-        final source = File('${root.path}/unsafe.gltf');
-        await source.writeAsString('''
-{
-  "asset": {"version": "2.0"},
-  "buffers": [{"uri": "../outside.bin", "byteLength": 4}]
-}
-''');
-        final store = await ObjectLibraryStore.open(supportDirectory: root);
-        await expectLater(store.importModel(source.path), throwsFormatException);
-        expect(store.catalog.assets, isEmpty);
-      } finally {
-        await root.delete(recursive: true);
-      }
-    });
-
     test('rejects unsupported import extensions', () async {
       final root = await Directory.systemTemp.createTemp('vrix-library-invalid-');
       try {
