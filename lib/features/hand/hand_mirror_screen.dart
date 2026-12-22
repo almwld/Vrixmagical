@@ -72,7 +72,16 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
       _results = landmarker.results.listen(
         _onHandResult,
         onError: (Object error) {
-          if (mounted) setState(() => _status = 'تعذّر تتبع اليد: ' + error.toString());
+          _resetFrameRequest();
+          if (mounted) {
+            setState(() {
+              _pinchGesture.reset();
+              _pinching = false;
+              _indexPosition = null;
+              _error = error.toString();
+              _status = 'تعذّر تتبع اليد: $error';
+            });
+          }
         },
       );
       await camera.startImageStream(_onCameraFrame);
