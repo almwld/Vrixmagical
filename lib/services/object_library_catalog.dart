@@ -50,7 +50,8 @@ class CatalogAsset {
         'Catalog entries require category, source and license metadata.',
       );
     }
-    final path = object.meshPath.replaceAll('\\', '/');
+    final path = object.meshPath;
+    if (path.contains(String.fromCharCode(92)) ||
     if (path.startsWith('/') ||
         path.split('/').any((segment) => segment == '..') ||
         !RegExp(r'\.(glb|gltf)$', caseSensitive: false).hasMatch(path)) {
@@ -192,7 +193,7 @@ class ObjectLibraryStore {
               throw FormatException('GLTF $section contains an invalid URI.');
             }
             if (rawUri.startsWith('data:')) continue;
-            if (rawUri.contains('\\')) {
+            if (rawUri.contains(String.fromCharCode(92))) {
               throw const FormatException('GLTF dependency paths must use relative URI separators.');
             }
             final uri = Uri.parse(rawUri);
@@ -207,7 +208,7 @@ class ObjectLibraryStore {
                     part.isEmpty ||
                     part == '..' ||
                     part.contains('/') ||
-                    part.contains('\\') ||
+                    part.contains(String.fromCharCode(92)) ||
                     part.contains('\u0000'))) {
               throw FormatException('Unsafe or unsupported GLTF dependency URI: $rawUri');
             }
@@ -300,8 +301,9 @@ class ObjectLibraryStore {
     if (asset.object.source != ObjectSource.imported) {
       throw StateError('Only user-imported models can be deleted.');
     }
-    final relative = asset.object.meshPath.replaceAll('\\\\', '/');
+    final relative = asset.object.meshPath;
     final segments = relative.split('/');
+    if (relative.contains(String.fromCharCode(92)) ||
     if (relative.startsWith('/') ||
         segments.length < 3 ||
         segments.first != 'models' ||
@@ -390,7 +392,7 @@ class ObjectLibraryStore {
               throw FormatException('GLTF $section contains an invalid URI.');
             }
             if (rawUri.startsWith('data:')) continue;
-            if (rawUri.contains('\\')) {
+            if (rawUri.contains(String.fromCharCode(92))) {
               throw const FormatException('GLTF dependency paths must use relative URI separators.');
             }
             final uri = Uri.parse(rawUri);
@@ -406,7 +408,7 @@ class ObjectLibraryStore {
                     part == '.' ||
                     part == '..' ||
                     part.contains('/') ||
-                    part.contains('\\') ||
+                    part.contains(String.fromCharCode(92)) ||
                     part.contains('\u0000'))) {
               throw FormatException('Unsafe or unsupported GLTF dependency URI: $rawUri');
             }
