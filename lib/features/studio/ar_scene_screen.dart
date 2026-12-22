@@ -437,7 +437,11 @@ class _ArSceneScreenState extends State<ArSceneScreen>
         source: ObjectSource.library,
         displayName: widget.modelPath == null
             ? 'بطة'
-            : ModelArabicLabels.displayName(widget.modelPath!.split('/').last.replaceFirst(RegExp(r'\\.(glb|gltf),
+            : ModelArabicLabels.displayName(
+                widget.modelPath!.split('/').last
+                    .replaceAll('.glb', '')
+                    .replaceAll('.gltf', ''),
+              ),
         meshPath: widget.modelPath ?? _sampleModel,
         physics: const PhysicsProfile(
           mass: 1,
