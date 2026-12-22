@@ -158,7 +158,7 @@ class ObjectLibraryStore {
         ? 'model.$extension'
         : source.uri.pathSegments.last;
     final stem = originalName.replaceFirst(
-      RegExp(r'\.(glb|gltf),
+      RegExp(r'\.(glb|gltf)$', caseSensitive: false),
       '',
     );
     final safeStem = stem.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]+'), '-');
