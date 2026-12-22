@@ -56,10 +56,14 @@ class ObjectScanView {
     // Validate the PNG signature and IHDR before persisting bytes that will
     // later be decoded into a potentially large native image allocation.
     const pngSignature = <int>[137, 80, 78, 71, 13, 10, 26, 10];
-    if (maskPng.length < 24 ||
-        !List<int>.generate(8, (index) => maskPng[index])
-            .every((byte) => byte == pngSignature[maskPng.indexOf(byte)])) {
+    if (maskPng.length < 24) {
       throw const FormatException('A valid PNG foreground mask is required.');
+    }
+    for (var i = 0; i < pngSignature.length; i++) {
+      if (maskPng[i] != pngSignature[i]) {
+        throw const FormatException('A valid PNG foreground mask is required.');
+      }
+    }
     }
     const ihdr = <int>[73, 72, 68, 82];
     for (var i = 0; i < 4; i++) {
