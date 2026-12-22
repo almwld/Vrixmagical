@@ -48,12 +48,28 @@ if manifest.exists():
     xml = manifest.read_text()
     if "xmlns:tools=" not in xml:
         xml = xml.replace("<manifest", '<manifest xmlns:tools="http://schemas.android.com/tools"', 1)
+    # Network permission and optional ARCore capability are independent.
+    # The AR plugin declares camera.ar as required=true; override that declaration
+    # in the host app so devices without Google Play Services for AR can still
+    # install and launch the non-AR parts of VIRIX.
     if "android.permission.INTERNET" not in xml:
         xml = xml.replace(
             "<application",
-            '    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-feature android:name="android.hardware.camera.ar" android:required="false" tools:replace="android:required" />\n    <application',
+            '    <uses-permission android:name="android.permission.INTERNET" />\n    <application',
             1,
         )
+    ar_feature = re.compile(
+        r'<uses-feature\\b(?=[^>]*android:name="android\\.hardware\\.camera\\.ar")[^>]*/?>',
+        re.DOTALL,
+    )
+    ar_declaration = (
+        '<uses-feature android:name="android.hardware.camera.ar" '
+        'android:required="false" tools:replace="android:required" />'
+    )
+    if ar_feature.search(xml):
+        xml = ar_feature.sub(ar_declaration, xml, count=1)
+    else:
+        xml = xml.replace("<application", "    " + ar_declaration + "\\n    <application", 1)
     # Bind the generated SVG-derived assets to the Android application.
     application = re.search(r"<application\b[^>]*>", xml, flags=re.DOTALL)
     if application is None:
