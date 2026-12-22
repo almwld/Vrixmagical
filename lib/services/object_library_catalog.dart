@@ -51,8 +51,7 @@ class CatalogAsset {
       );
     }
     final path = object.meshPath;
-    if (path.contains(String.fromCharCode(92)) ||
-    if (path.startsWith('/') ||
+    if (path.contains(String.fromCharCode(92)) || path.startsWith('/') ||
         path.split('/').any((segment) => segment == '..') ||
         !RegExp(r'\.(glb|gltf)$', caseSensitive: false).hasMatch(path)) {
       throw const FormatException(
@@ -303,8 +302,7 @@ class ObjectLibraryStore {
     }
     final relative = asset.object.meshPath;
     final segments = relative.split('/');
-    if (relative.contains(String.fromCharCode(92)) ||
-    if (relative.startsWith('/') ||
+    if (relative.contains(String.fromCharCode(92)) || relative.startsWith('/') ||
         segments.length < 3 ||
         segments.first != 'models' ||
         segments[1] != 'imported' ||
