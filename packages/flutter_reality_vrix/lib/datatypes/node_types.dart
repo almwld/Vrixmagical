@@ -11,4 +11,7 @@ enum NodeType {
 
   /// Node with a renderable with file ending `.gltf` in the documents folder of the current app
   fileSystemAppFolderGLTF2,
+
+  /// GLTF2 model under the app's private files directory (including support data).
+  fileSystemAppSupportGLTF2,
 }
