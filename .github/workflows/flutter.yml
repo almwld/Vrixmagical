@@ -117,6 +117,8 @@ jobs:
           unzip -Z1 build/app/outputs/flutter-apk/app-debug.apk | tee /tmp/debug-apk-files.txt
           grep -Ei '^lib/arm64-v8a/[^/]*jolt[^/]*\.so$' /tmp/debug-apk-files.txt
           grep -F 'lib/arm64-v8a/libvrix_soft_body.so' /tmp/debug-apk-files.txt
+          grep -F 'lib/arm64-v8a/libsplatkit.so' /tmp/debug-apk-files.txt
+          python3 tool/verify_android_elf_alignment.py --archive build/app/outputs/flutter-apk/app-debug.apk --entry lib/arm64-v8a/libsplatkit.so
 
       - name: Android release APK
         run: flutter build apk --release
@@ -126,6 +128,8 @@ jobs:
           unzip -Z1 build/app/outputs/flutter-apk/app-release.apk | tee /tmp/release-apk-files.txt
           grep -Ei '^lib/arm64-v8a/[^/]*jolt[^/]*\.so$' /tmp/release-apk-files.txt
           grep -F 'lib/arm64-v8a/libvrix_soft_body.so' /tmp/release-apk-files.txt
+          grep -F 'lib/arm64-v8a/libsplatkit.so' /tmp/release-apk-files.txt
+          python3 tool/verify_android_elf_alignment.py --archive build/app/outputs/flutter-apk/app-release.apk --entry lib/arm64-v8a/libsplatkit.so
 
       - name: Android split release APKs
         run: flutter build apk --release --split-per-abi
@@ -146,6 +150,8 @@ jobs:
               # Require native physics libraries on the supported production ABI.
               grep -Ei "^lib/$abi/[^/]*jolt[^/]*\\.so$" <<<"$contents"
               grep -F "lib/$abi/libvrix_soft_body.so" <<<"$contents"
+              grep -F "lib/$abi/libsplatkit.so" <<<"$contents"
+              python3 tool/verify_android_elf_alignment.py --archive "$apk" --entry "lib/$abi/libsplatkit.so"
               echo "Verified signed APK and native physics libraries for $abi: $(stat -c%s "$apk") bytes"
             else
               echo "Verified signed Flutter split APK for $abi (native physics plugin is arm64-v8a only): $(stat -c%s "$apk") bytes"
@@ -184,6 +190,8 @@ jobs:
           unzip -Z1 build/app/outputs/bundle/release/app-release.aab | tee /tmp/release-aab-files.txt
           grep -Ei '^base/lib/arm64-v8a/[^/]*jolt[^/]*\.so$' /tmp/release-aab-files.txt
           grep -F 'base/lib/arm64-v8a/libvrix_soft_body.so' /tmp/release-aab-files.txt
+          grep -F 'base/lib/arm64-v8a/libsplatkit.so' /tmp/release-aab-files.txt
+          python3 tool/verify_android_elf_alignment.py --archive build/app/outputs/bundle/release/app-release.aab --entry base/lib/arm64-v8a/libsplatkit.so
 
       - name: Upload universal release APK
         uses: actions/upload-artifact@v4
