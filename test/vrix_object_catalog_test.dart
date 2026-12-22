@@ -156,6 +156,33 @@ void main() {
       }
     });
 
+    test('rolls back failed import without replacing the committed manifest', () async {
+      final root = await Directory.systemTemp.createTemp('vrix-library-rollback-');
+      try {
+        final manifest = File('${root.path}/object_library.json');
+        await manifest.writeAsString('{"schemaVersion":1,"assets":[]}');
+        final temporaryPath = '${manifest.path}.tmp';
+        await Directory(temporaryPath).create();
+        final source = File('${root.path}/table.glb');
+        await source.writeAsBytes([0x67, 0x6c, 0x54, 0x46]);
+
+        final store = await ObjectLibraryStore.open(supportDirectory: root);
+        await expectLater(
+          store.importModel(source.path),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(store.catalog.assets, isEmpty);
+        expect(
+          ObjectLibraryCatalog.decode(await manifest.readAsString()).assets,
+          isEmpty,
+        );
+        final importedDirectory = Directory('${root.path}/models/imported');
+        expect(await importedDirectory.exists(), isFalse);
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+
     test('rejects unsupported import extensions', () async {
       final root = await Directory.systemTemp.createTemp('vrix-library-invalid-');
       try {
