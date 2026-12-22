@@ -40,9 +40,10 @@ class _PlacedAsset {
 }
 
 class ArSceneScreen extends StatefulWidget {
-  const ArSceneScreen({super.key, this.modelPath});
+  const ArSceneScreen({super.key, this.modelPath, this.objectIdentity});
 
   final String? modelPath;
+  final VrixObject? objectIdentity;
 
   @override
   State<ArSceneScreen> createState() => _ArSceneScreenState();
@@ -432,26 +433,31 @@ class _ArSceneScreenState extends State<ArSceneScreen>
         return;
       }
 
+      final sourceIdentity = widget.objectIdentity;
       final identity = VrixObject(
         id: node.name,
-        source: ObjectSource.library,
-        displayName: widget.modelPath == null
-            ? 'بطة'
-            : ModelArabicLabels.displayName(
-                widget.modelPath!.split('/').last
-                    .replaceAll('.glb', '')
-                    .replaceAll('.gltf', ''),
-              ),
-        meshPath: widget.modelPath ?? _sampleModel,
-        physics: const PhysicsProfile(
-          mass: 1,
-          collider: ColliderShape.box,
-          halfExtents: [0.07, 0.06, 0.09],
-          friction: 0.65,
-          restitution: 0.08,
-        ),
-        tags: const ['duck', 'bird', 'sample', 'movable'],
-        metadata: const {'assetKind': 'sample', 'format': 'glb'},
+        source: sourceIdentity?.source ?? ObjectSource.library,
+        displayName: sourceIdentity?.displayName ??
+            (widget.modelPath == null
+                ? 'بطة'
+                : ModelArabicLabels.displayName(
+                    widget.modelPath!.split('/').last
+                        .replaceAll('.glb', '')
+                        .replaceAll('.gltf', ''),
+                  )),
+        meshPath: sourceIdentity?.meshPath ?? widget.modelPath ?? _sampleModel,
+        physics: sourceIdentity?.physics ??
+            const PhysicsProfile(
+              mass: 1,
+              collider: ColliderShape.box,
+              halfExtents: [0.07, 0.06, 0.09],
+              friction: 0.65,
+              restitution: 0.08,
+            ),
+        tags: sourceIdentity?.tags ?? const ['duck', 'bird', 'sample', 'movable'],
+        transform: sourceIdentity?.transform ?? const VrixTransform(),
+        metadata: sourceIdentity?.metadata ??
+            const {'assetKind': 'sample', 'format': 'glb'},
       );
 
       var physics = _physics;
