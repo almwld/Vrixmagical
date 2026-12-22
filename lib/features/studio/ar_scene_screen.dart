@@ -537,6 +537,8 @@ class _ArSceneScreenState extends State<ArSceneScreen>
             profile.halfExtents[1] * nodeScale.y,
             profile.halfExtents[2] * nodeScale.z,
           );
+          final radialScale =
+              nodeScale.x > nodeScale.z ? nodeScale.x : nodeScale.z;
           final hullVertices = <Vector3>[
             for (final x in [-halfExtents.x, halfExtents.x])
               for (final y in [-halfExtents.y, halfExtents.y])
@@ -558,7 +560,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
                 physics.addStaticSphere(
                   id: dynamicBodyId,
                   worldTransform: bodyTransform,
-                  radius: profile.radius * (nodeScale.x > nodeScale.z ? nodeScale.x : nodeScale.z),
+                  radius: profile.radius * radialScale,
                   friction: profile.friction,
                   restitution: profile.restitution,
                 );
@@ -566,7 +568,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
                 physics.addStaticCapsule(
                   id: dynamicBodyId,
                   worldTransform: bodyTransform,
-                  radius: profile.radius,
+                  radius: profile.radius * radialScale,
                   halfHeight: profile.halfHeight * nodeScale.y,
                   friction: profile.friction,
                   restitution: profile.restitution,
