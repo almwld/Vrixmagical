@@ -59,7 +59,7 @@ if manifest.exists():
             1,
         )
     ar_feature = re.compile(
-        r'<uses-feature\\b(?=[^>]*android:name="android\\.hardware\\.camera\\.ar")[^>]*/?>',
+        r'<uses-feature\b(?=[^>]*android:name="android\.hardware\.camera\.ar")[^>]*/?>',
         re.DOTALL,
     )
     ar_declaration = (
