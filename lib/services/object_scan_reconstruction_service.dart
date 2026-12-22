@@ -142,6 +142,31 @@ class ObjectScanReconstructionService {
 
       final maskFile = _sessionFile(session.directory, view['mask'], 'mask');
       final maskBytes = await maskFile.readAsBytes();
+      const pngSignature = <int>[137, 80, 78, 71, 13, 10, 26, 10];
+      const ihdr = <int>[73, 72, 68, 82];
+      if (maskBytes.length < 24) {
+        throw const FormatException('Stored segmentation mask is not a valid PNG.');
+      }
+      for (var i = 0; i < pngSignature.length; i++) {
+        if (maskBytes[i] != pngSignature[i]) {
+          throw const FormatException('Stored segmentation mask is not a valid PNG.');
+        }
+      }
+      for (var i = 0; i < ihdr.length; i++) {
+        if (maskBytes[12 + i] != ihdr[i]) {
+          throw const FormatException('Stored segmentation mask has no valid IHDR chunk.');
+        }
+      }
+      final maskHeader = ByteData.sublistView(maskBytes, 16, 24);
+      final declaredMaskWidth = maskHeader.getUint32(0, Endian.big);
+      final declaredMaskHeight = maskHeader.getUint32(4, Endian.big);
+      if (declaredMaskWidth < 1 ||
+          declaredMaskHeight < 1 ||
+          declaredMaskWidth > 12000 ||
+          declaredMaskHeight > 12000 ||
+          declaredMaskWidth * declaredMaskHeight > 16000000) {
+        throw const FormatException('Stored segmentation mask exceeds the decode budget.');
+      }
       final codec = await ui.instantiateImageCodec(maskBytes);
       ui.Image? maskImage;
       try {
