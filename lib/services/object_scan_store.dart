@@ -122,8 +122,18 @@ class ObjectScanStore {
       id,
       name,
     );
-    await store._writeManifest();
-    return store;
+    try {
+      await store._writeManifest();
+      return store;
+    } catch (_) {
+      // A failed initial manifest must not leave an unusable orphaned session.
+      try {
+        if (await directory.exists()) await directory.delete(recursive: true);
+      } on FileSystemException {
+        // Best-effort cleanup; the failed session is never returned to callers.
+      }
+      rethrow;
+    }
   }
 
   Future<void> addView(ObjectScanView view) async {
