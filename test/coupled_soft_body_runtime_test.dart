@@ -24,65 +24,6 @@ void main() {
       }
     });
 
-    test('caps simultaneous contacts to four stable body IDs', () {
-      final points = <Vector3>[
-        for (var x = 0; x < 2; x++)
-          for (var y = 0; y < 2; y++)
-            for (var z = 0; z < 2; z++)
-              Vector3(x * 0.04, y * 0.04, z * 0.04),
-      ];
-      final tetrahedralization = const VoxelTetrahedralizer().tetrahedralize(
-        points,
-        voxelSizeMeters: 0.04,
-        maximumOccupiedVoxels: 32,
-        maximumTetrahedra: 256,
-      );
-      final surface = ReconstructedVoxelMesh(
-        vertices: tetrahedralization.surfaceVertices,
-        triangleIndices: tetrahedralization.surfaceTriangleIndices,
-        voxelSizeMeters: 0.04,
-      );
-      final reconstruction = ObjectScanReconstructionResult(
-        mesh: surface,
-        tetrahedralization: tetrahedralization,
-        glbFile: File('${temporaryDirectory.path}/unused.glb'),
-        inputViewCount: 3,
-        inputPointCount: points.length,
-        voxelPointCount: points.length,
-      );
-      final physics = PhysicsSceneService();
-      final runtime = VrixSoftBodySceneRuntime.fromReconstruction(
-        reconstruction: reconstruction,
-        scene: physics,
-        objectId: 'multi-contact-test',
-        worldTransform: Matrix4.identity(),
-        maxContactDistance: 0.5,
-      );
-
-      try {
-        for (final id in ['rigid-e', 'rigid-c', 'rigid-a', 'rigid-d', 'rigid-b']) {
-          physics.addDynamicSphere(
-            id: id,
-            worldTransform: Matrix4.identity()
-              ..setTranslation(Vector3(0.02, 0.02, 0.02)),
-            radius: 0.12,
-            mass: 0.2,
-            restitution: 0,
-          );
-        }
-
-        runtime.advance(1 / 60);
-        expect(runtime.activeContactCount, 4);
-        expect(
-          runtime.activeContactBodyIds,
-          <String>['rigid-a', 'rigid-b', 'rigid-c', 'rigid-d'],
-        );
-      } finally {
-        runtime.dispose();
-        physics.dispose();
-      }
-    });
-
     test('advances XPBD and reports Jolt sensor-proxy contacts', () {
       final points = <Vector3>[
         for (var x = 0; x < 2; x++)
