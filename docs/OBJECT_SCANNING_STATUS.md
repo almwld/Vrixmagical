@@ -77,6 +77,13 @@ The Android bridge and Flutter consumer are now wired in source. The CI workflow
 Quality boundary: this is a structured voxel tetrahedralization, **not** constrained-Delaunay or quality-optimized tetrahedral meshing. The surface is still voxel-derived and can be blocky; it is not a TSDF/Poisson reconstruction. The generated tetrahedra are validated for finite non-zero rest volume and face incidence, but no arbitrary-shape aspect-ratio optimization, scan-to-ground-truth accuracy score, or device-derived quality acceptance has been established. Real captured scans and the target LG V60 remain required for those claims.
 
 
+## Reconstruction transaction hardening (2026-12-22)
+
+- Jolt native-world construction now occurs inside the scan reconstruction transaction. If the native library or ABI is unavailable, the screen reports the failure, releases the busy state, and does not leave the scan workflow stuck before its cleanup handler.
+- Reconstruction parameters are validated before depth processing: voxel size and maximum depth must be finite and positive, and pixel stride is bounded.
+- Manifest-provided image, mask, depth and confidence filenames are restricted to safe flat filenames before they are resolved inside the scan session directory. Invalid path components are rejected rather than read from outside the scan folder.
+- Existing reconstruction remains explicitly a bounded voxel preview with structured tetrahedralization. This hardening does not claim photogrammetry-grade surfaces, production mesh colliders, or physical-device validation.
+
 ## XPBD surface-contact foundation (2026-11-17)
 
 The native XPBD backend exposes per-vertex unilateral surface-contact constraints:
