@@ -64,7 +64,7 @@ if manifest.exists():
     )
     ar_declaration = (
         '<uses-feature android:name="android.hardware.camera.ar" '
-        'android:required="false" tools:replace="android:required" />'
+        'android:required="false" tools:node="replace" />'
     )
     if ar_feature.search(xml):
         xml = ar_feature.sub(ar_declaration, xml, count=1)
