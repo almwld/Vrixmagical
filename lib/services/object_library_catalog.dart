@@ -205,14 +205,18 @@ class ObjectLibraryStore {
                 segments.isEmpty ||
                 segments.any((part) =>
                     part.isEmpty ||
-                    part == '.' ||
                     part == '..' ||
                     part.contains('/') ||
                     part.contains('\\') ||
                     part.contains('\u0000'))) {
               throw FormatException('Unsafe or unsupported GLTF dependency URI: $rawUri');
             }
-            dependencies.add(segments.join(Platform.pathSeparator));
+            final normalizedSegments =
+                segments.where((part) => part != '.').toList(growable: false);
+            if (normalizedSegments.isEmpty) {
+              throw FormatException('GLTF dependency URI has no file path: $rawUri');
+            }
+            dependencies.add(normalizedSegments.join(Platform.pathSeparator));
           }
         }
         dependencyCount = dependencies.length;
