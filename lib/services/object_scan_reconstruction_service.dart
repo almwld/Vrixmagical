@@ -222,6 +222,7 @@ class ObjectScanReconstructionService {
   }
 
 
+
   File _sessionFile(Directory directory, Object? rawName, String label) {
     if (rawName is! String ||
         rawName.isEmpty ||
@@ -229,19 +230,7 @@ class ObjectScanReconstructionService {
         rawName == '..' ||
         rawName.contains('/') ||
         rawName.contains(r'\\') ||
-        !RegExp(r'^[A-Za-z0-9_.-]+
-    final value = Map<String, dynamic>.from(raw as Map);
-    return CameraIntrinsics(
-      fx: (value['fx'] as num).toDouble(),
-      fy: (value['fy'] as num).toDouble(),
-      cx: (value['cx'] as num).toDouble(),
-      cy: (value['cy'] as num).toDouble(),
-      width: (value['width'] as num).toInt(),
-      height: (value['height'] as num).toInt(),
-    );
-  }
-}
-).hasMatch(rawName)) {
+        !RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(rawName)) {
       throw FormatException('Stored $label filename is invalid.');
     }
     return File('${directory.path}/$rawName');
