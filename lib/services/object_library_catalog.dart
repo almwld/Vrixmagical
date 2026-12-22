@@ -192,7 +192,7 @@ class ObjectLibraryStore {
               throw FormatException('GLTF $section contains an invalid URI.');
             }
             if (rawUri.startsWith('data:')) continue;
-            if (rawUri.contains(r'\\')) {
+            if (rawUri.contains('\\')) {
               throw const FormatException('GLTF dependency paths must use relative URI separators.');
             }
             final uri = Uri.parse(rawUri);
@@ -208,7 +208,7 @@ class ObjectLibraryStore {
                     part == '.' ||
                     part == '..' ||
                     part.contains('/') ||
-                    part.contains(r'\\') ||
+                    part.contains('\\') ||
                     part.contains('\u0000'))) {
               throw FormatException('Unsafe or unsupported GLTF dependency URI: $rawUri');
             }
