@@ -183,10 +183,22 @@ class ObjectLibraryStore {
       sourceName: 'Local import',
     );
     asset.validate();
+    final previousCatalog = _catalog;
     _catalog = ObjectLibraryCatalog._(
       List.unmodifiable([..._catalog.assets, asset]),
     );
-    await _save();
+    try {
+      await _save();
+    } catch (_) {
+      _catalog = previousCatalog;
+      try {
+        if (await destination.exists()) await destination.delete();
+      } on FileSystemException {
+        // A failed cleanup leaves an unreferenced private file, never a
+        // catalog entry that was not durably committed.
+      }
+      rethrow;
+    }
     return asset;
   }
 
@@ -234,8 +246,19 @@ class ObjectLibraryStore {
   Future<void> _save() async {
     await _manifestFile.parent.create(recursive: true);
     final temporary = File('${_manifestFile.path}.tmp');
-    await temporary.writeAsString(jsonEncode(_catalog.toJson()), flush: true);
-    if (await _manifestFile.exists()) await _manifestFile.delete();
-    await temporary.rename(_manifestFile.path);
+    try {
+      await temporary.writeAsString(jsonEncode(_catalog.toJson()), flush: true);
+      // On Android/Linux rename replaces the destination atomically. Do not
+      // delete the previous manifest first: a failed rename must leave the
+      // last committed catalog readable.
+      await temporary.rename(_manifestFile.path);
+    } catch (_) {
+      try {
+        if (await temporary.exists()) await temporary.delete();
+      } on FileSystemException {
+        // Best-effort cleanup only; the previous manifest remains authoritative.
+      }
+      rethrow;
+    }
   }
 }
