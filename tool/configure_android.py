@@ -69,7 +69,7 @@ if manifest.exists():
     if ar_feature.search(xml):
         xml = ar_feature.sub(ar_declaration, xml, count=1)
     else:
-        xml = xml.replace("<application", "    " + ar_declaration + "\\n    <application", 1)
+        xml = xml.replace("<application", "    " + ar_declaration + "\n    <application", 1)
     # Bind the generated SVG-derived assets to the Android application.
     application = re.search(r"<application\b[^>]*>", xml, flags=re.DOTALL)
     if application is None:
