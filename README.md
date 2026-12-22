@@ -7,10 +7,12 @@ VirxMagical is an Android-first Flutter application for interactive digital repr
 - Arabic-first Flutter app shell and navigation.
 - **AR scene:** native ARCore/ARKit session through `flutter_reality`, horizontal/vertical plane detection, tap hit-testing, anchors, GLB placement, drag/rotate and removal.
 - **Unified object identity:** `VrixObject` represents captured, library, generated and imported objects with shared transforms, semantic tags, metadata and physics profiles.
-- **Local object library:** persistent GLB/GLTF import, license/source metadata, path validation and semantic search. Arbitrary imported-model placement into the AR renderer remains pending.
+- **Local object library:** persistent GLB and GLTF import, including relative GLTF buffer/texture dependencies, license/source metadata, safe managed paths, semantic search, export and deletion. Imported GLB models can be opened directly in the AR scene.
 - **3D physics:** standalone Jolt Physics 5.6 native runtime through `just_jolt`; static/dynamic rigid bodies, box/sphere/capsule/convex-hull/static-triangle-mesh colliders, continuous collision mode, collision layers, sensors, buffered contact events, ray queries and six joint families.
 - **Physics-to-AR bridge:** fixed-step Jolt simulation, batch active-body transform reads, world-to-anchor-local pose conversion, 30 Hz thresholded AR transform writes, manual interaction hand-off and explicit native teardown.
 - **Hand mirror:** camera preview plus Google's MediaPipe Hand Landmarker in live-stream mode. A pinch grabs and moves a digital overlay; the physical source object is never modified.
+- **Object scanning and reconstruction:** synchronized RGB/depth/pose capture from the existing ARCore frame callback, MediaPipe mask refinement, bounded voxel fusion, GLB export, structured tetrahedralization and Jolt triangle-mesh collider generation.
+- **Coupled deformable simulation:** native XPBD/FEM surface state rendered through the AR mesh bridge, Jolt sensor-proxy contact detection, up to four deterministic rigid contacts per XPBD vertex, and point-applied XPBD reaction impulses returned to dynamic Jolt bodies.
 - **Scene analysis:** on-device MediaPipe Object Detector and Image Segmenter on a captured frame.
 - **Automated tests:** physics lifecycle/input validation, rigid-body contact/raycast behavior and existing hand-interaction behavior.
 
@@ -20,7 +22,7 @@ Jolt owns rigid-body simulation; `flutter_reality`/ARCore owns camera tracking, 
 
 The app adapter exposes static/dynamic/kinematic bodies, box/sphere/capsule/convex-hull/static-triangle-mesh colliders, sensors, collision-layer masks, contact/sensor/activation event streams, raycast/overlap/shape-cast queries, forces/impulses, continuous collision mode, and fixed/point/hinge/slider/distance/six-DOF joints. AR objects are synchronized using batched reads of awake bodies and bodies that just went to sleep. Drag/rotate hand-off uses Jolt's body interface to teleport a body while preserving its attached constraint graph; velocity is reset by default.
 
-The current AR placement sample uses a finite static box for the tapped surface and a manually approximated dynamic box for the sample Duck asset. The service also supports convex-hull and static triangle-mesh cooking, but automatic GLB mesh extraction/collider generation and per-asset collider metadata are not yet wired. Moving tracked-plane updates and anchor-loss recovery still need implementation. Native Android runtime startup, physical-device AR calibration, stress/performance profiling, and lifecycle soak tests remain required before production certification. Soft-body simulation, fluids, AR depth/occlusion and scene reconstruction are separate capabilities and are not claimed as implemented.
+The current AR placement sample uses a finite static box for the tapped surface and a manually approximated dynamic box for the sample Duck asset. The service supports convex-hull and static triangle-mesh cooking; automatic GLB mesh extraction, compound collider authoring and per-asset collider metadata remain incomplete. The object scanner has a source-integrated RGB-D reconstruction and live Jolt↔XPBD coupling path, but its voxel-derived surface is not a high-quality TSDF/Poisson reconstruction and still needs accuracy, mesh-quality and performance work. Moving tracked-plane updates and anchor-loss recovery also remain incomplete. Native Android runtime startup, physical-device AR calibration, stress/performance profiling, and lifecycle soak tests remain required before production certification.
 
 ## Camera ownership
 
@@ -38,10 +40,12 @@ The AR scene and hand-mirror experience are separate modes. ARCore/ARKit owns th
 | MediaPipe Object Detector | Object labels and bounding boxes | Integrated still-frame analysis |
 | MediaPipe Image Segmenter | Per-pixel category mask | Integrated still-frame analysis |
 | SplatKit Android / Vulkan | Gaussian Splat rendering of SPZ, LODSPLAT and tiled worlds | Native PlatformView with per-view typed controls, first-GPU-frame events, stats, camera/orbit, quality, GLB collider and 16 KiB ELF alignment checks; physical Vulkan validation pending |
+| RGB-D object scanning | Synchronized ARCore RGB/depth/pose capture, segmentation, voxel fusion and GLB export | Source-integrated; real-scan accuracy and device performance pending |
+| XPBD soft bodies | Tetrahedral FEM/XPBD deformation with Jolt contact and reaction feedback | Source-integrated native solver, live AR surface updates and bounded multi-contact coupling; physical stability/performance pending |
 | EdgeSAM / SAM 2 | Promptable object cut-outs | Research/source reference only; not yet integrated into Android runtime |
 | Depth Anything / AR depth | Metric depth and occlusion | Not yet integrated; ARCore depth support varies by device |
 | NeRF | Alternative scene reconstruction pipeline | Research reference only; not integrated |
-| Soft bodies / fluids | Deformable and fluid simulation | Not yet integrated |
+| Fluids | Fluid simulation | Not yet integrated |
 | Voice / vision-language model | Natural-language scene commands | Typed allow-listed command contract only; speech runtime not integrated |
 
 Jolt is built from source by the `just_jolt` native build hook. The app explicitly enables that hook in its own `pubspec.yaml`; without it, the package intentionally ships no native physics library. The bundled Jolt and joltc licenses are included by the package. Verify the resulting Android APK contains the native Jolt asset for each shipped ABI before release.
