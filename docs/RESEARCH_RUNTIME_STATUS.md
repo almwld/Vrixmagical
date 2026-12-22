@@ -8,7 +8,7 @@ Updated for the unified `feat/interaction-tick-path-constraints` runtime.
 |---|---|---|
 | Native 3D engine | Jolt Physics 5.6 via standalone `just_jolt` FFI build hook | Native Android packaging and physical-device startup still required |
 | Rigid bodies | Static/dynamic/kinematic bodies, mass, damping, gravity factor, sleeping and continuous-collision mode | Device-level motion/CCD regression matrix pending |
-| Collider shapes | Box, sphere, capsule, dynamic convex hull and static triangle mesh | Automatic GLB mesh extraction, compound collider authoring and per-asset collider import not yet wired |
+| Collider shapes | Per-object static/dynamic box, sphere, capsule and bounded convex-hull profiles; static triangle meshes for reconstructed scans | Automatic imported-GLB mesh extraction, dynamic triangle meshes and compound collider authoring remain pending |
 | Contact response | Jolt broadphase/narrowphase, friction, restitution and sleeping; XPBD reaction impulses applied at original contact points | Scene-specific material tuning and complex deformable-contact stability remain pending |
 | Continuous collision | Jolt linear-cast motion quality for fast dynamic bodies | High-speed tunneling test matrix pending |
 | Sensors/events | Sensor bodies; buffered contact begin/end, sensor begin/end and activation events | Soft-body sensor proxy consumes overlap queries; general gameplay event consumers remain limited |
