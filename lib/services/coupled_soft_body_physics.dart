@@ -5,6 +5,7 @@ import 'package:vector_math/vector_math_64.dart';
 import 'package:vrix_soft_body/vrix_soft_body.dart';
 import 'physics_scene_service.dart';
 import '../domain/soft_body_reaction_mapper.dart';
+import '../domain/soft_body_contact_policy.dart';
 
 /// Couples one XPBD deformable mesh to Jolt through a kinematic convex proxy.
 ///
@@ -242,10 +243,11 @@ class CoupledSoftBodyPhysics {
       final contactsForVertex = nextContacts.putIfAbsent(
         nearest.index, () => <String, _ActiveContact>{},
       );
-      if (contactsForVertex.containsKey(otherBody) ||
-          contactsForVertex.length >= 4) {
-        continue;
-      }
+      if (contactsForVertex.containsKey(otherBody)) continue;
+      final selectedOwners = SoftBodyContactPolicy.selectContactOwners(
+        <String>[...contactsForVertex.keys, otherBody],
+      );
+      if (!selectedOwners.contains(otherBody)) continue;
       final slot = contactsForVertex.length;
       contactsForVertex[otherBody] = _ActiveContact(
         otherBodyId: otherBody,
