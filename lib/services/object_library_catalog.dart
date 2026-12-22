@@ -155,51 +155,146 @@ class ObjectLibraryStore {
     }
 
     final originalName = source.uri.pathSegments.isEmpty
-        ? 'model'
+        ? 'model.$extension'
         : source.uri.pathSegments.last;
-    final stem = originalName.replaceFirst(RegExp(r'\.(glb|gltf)$', caseSensitive: false), '');
+    final stem = originalName.replaceFirst(
+      RegExp(r'\\.(glb|gltf)$', caseSensitive: false),
+      '',
+    );
     final safeStem = stem.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]+'), '-');
     final timestamp = DateTime.now().microsecondsSinceEpoch;
-    final fileName = '${timestamp}_${safeStem.isEmpty ? 'model' : safeStem}.$extension';
-    final relativePath = 'models/imported/$fileName';
-    final destination = File('${rootDirectory.path}/$relativePath');
-    await destination.parent.create(recursive: true);
-    await source.copy(destination.path);
+    final folderName = '${timestamp}_${safeStem.isEmpty ? 'model' : safeStem}';
+    final relativeDirectory = 'models/imported/$folderName';
+    final destinationDirectory = Directory(
+      '${rootDirectory.path}/$relativeDirectory',
+    );
+    await destinationDirectory.create(recursive: true);
 
-    final tags = safeStem.split(RegExp(r'[-_]+')).where((tag) => tag.isNotEmpty).toSet().toList();
-    final object = VrixObject(
-      id: 'import-$timestamp',
-      source: ObjectSource.imported,
-      displayName: stem.isEmpty ? 'Imported model' : stem,
-      meshPath: relativePath,
-      physics: const PhysicsProfile(),
-      tags: tags.isEmpty ? const ['imported', '3d-model'] : tags,
-      metadata: const {'userProvided': true, 'format': 'glb-or-gltf'},
-    );
-    final asset = CatalogAsset(
-      object: object,
-      category: 'imported',
-      license: 'User-provided',
-      sourceName: 'Local import',
-    );
-    asset.validate();
-    final previousCatalog = _catalog;
-    _catalog = ObjectLibraryCatalog._(
-      List.unmodifiable([..._catalog.assets, asset]),
-    );
+    final destination = File('${destinationDirectory.path}/$originalName');
     try {
-      await _save();
-    } catch (_) {
-      _catalog = previousCatalog;
+      if (extension == 'gltf') {
+        final document = jsonDecode(await source.readAsString());
+        if (document is! Map<String, dynamic>) {
+          throw const FormatException('GLTF document root must be a JSON object.');
+        }
+        final dependencies = <String>{};
+        for (final section in ['buffers', 'images']) {
+          final entries = document[section];
+          if (entries == null) continue;
+          if (entries is! List) {
+            throw FormatException('GLTF $section must be an array.');
+          }
+          for (final entry in entries) {
+            if (entry is! Map || entry['uri'] == null) continue;
+            final rawUri = entry['uri'];
+            if (rawUri is! String || rawUri.isEmpty) {
+              throw FormatException('GLTF $section contains an invalid URI.');
+            }
+            if (rawUri.startsWith('data:')) continue;
+            if (rawUri.contains(r'\\')) {
+              throw const FormatException('GLTF dependency paths must use relative URI separators.');
+            }
+            final uri = Uri.parse(rawUri);
+            final segments = uri.pathSegments;
+            if (uri.hasScheme ||
+                uri.hasAuthority ||
+                uri.hasQuery ||
+                uri.hasFragment ||
+                uri.path.startsWith('/') ||
+                segments.isEmpty ||
+                segments.any((part) => part.isEmpty || part == '.' || part == '..')) {
+              throw FormatException('Unsafe or unsupported GLTF dependency URI: $rawUri');
+            }
+            dependencies.add(segments.join(Platform.pathSeparator));
+          }
+        }
+        for (final relativeDependency in dependencies) {
+          final dependency = File(
+            '${source.parent.path}/$relativeDependency',
+          );
+          if (!await dependency.exists()) {
+            throw FileSystemException(
+              'GLTF dependency is missing: $relativeDependency',
+              dependency.path,
+            );
+          }
+          final copied = File(
+            '${destinationDirectory.path}/$relativeDependency',
+          );
+          await copied.parent.create(recursive: true);
+          await dependency.copy(copied.path);
+        }
+      }
+      await source.copy(destination.path);
+
+      final tags = safeStem
+          .split(RegExp(r'[-_]+'))
+          .where((tag) => tag.isNotEmpty)
+          .toSet()
+          .toList();
+      final object = VrixObject(
+        id: 'import-$timestamp',
+        source: ObjectSource.imported,
+        displayName: stem.isEmpty ? 'Imported model' : stem,
+        meshPath: '$relativeDirectory/$originalName',
+        physics: const PhysicsProfile(),
+        tags: tags.isEmpty ? const ['imported', '3d-model'] : tags,
+        metadata: <String, Object>{
+          'userProvided': true,
+          'format': extension,
+          'dependencyCount': extension == 'gltf' ? _gltfDependencyCount(source) : 0,
+        },
+      );
+      final asset = CatalogAsset(
+        object: object,
+        category: 'imported',
+        license: 'User-provided',
+        sourceName: 'Local import',
+      );
+      asset.validate();
+      final previousCatalog = _catalog;
+      _catalog = ObjectLibraryCatalog._(
+        List.unmodifiable([..._catalog.assets, asset]),
+      );
       try {
-        if (await destination.exists()) await destination.delete();
+        await _save();
+      } catch (_) {
+        _catalog = previousCatalog;
+        rethrow;
+      }
+      return asset;
+    } catch (_) {
+      try {
+        if (await destinationDirectory.exists()) {
+          await destinationDirectory.delete(recursive: true);
+        }
       } on FileSystemException {
-        // A failed cleanup leaves an unreferenced private file, never a
-        // catalog entry that was not durably committed.
+        // Best-effort cleanup; no catalog entry is committed on failure.
       }
       rethrow;
     }
-    return asset;
+  }
+
+  int _gltfDependencyCount(File source) {
+    // The manifest metadata is informational only; dependency copying is
+    // performed from the parsed document in importModel.
+    try {
+      final document = jsonDecode(source.readAsStringSync());
+      if (document is! Map) return 0;
+      var count = 0;
+      for (final section in ['buffers', 'images']) {
+        final entries = document[section];
+        if (entries is List) {
+          count += entries.where((entry) =>
+              entry is Map &&
+              entry['uri'] is String &&
+              !(entry['uri'] as String).startsWith('data:')).length;
+        }
+      }
+      return count;
+    } catch (_) {
+      return 0;
+    }
   }
 
   /// Removes a user-imported asset from the catalog and then deletes its
