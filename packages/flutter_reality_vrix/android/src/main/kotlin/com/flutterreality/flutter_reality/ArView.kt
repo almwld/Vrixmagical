@@ -448,6 +448,9 @@ class ArView(
                 val baseDir = File(viewContext.getApplicationInfo().dataDir, "app_flutter")
                 fileLocation = resolveWithinBaseDir(baseDir, fileLocation) ?: return null
             }
+            4 -> { // fileSystemAppSupportGLTF2
+                fileLocation = resolveWithinBaseDir(viewContext.filesDir, fileLocation) ?: return null
+            }
             else -> {
                 return null
             }
