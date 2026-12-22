@@ -604,7 +604,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
                 physics.addDynamicSphere(
                   id: dynamicBodyId,
                   worldTransform: bodyTransform,
-                  radius: profile.radius,
+                  radius: profile.radius * radialScale,
                   friction: profile.friction,
                   restitution: profile.restitution,
                   mass: profile.mass,
@@ -614,8 +614,8 @@ class _ArSceneScreenState extends State<ArSceneScreen>
                 physics.addDynamicCapsule(
                   id: dynamicBodyId,
                   worldTransform: bodyTransform,
-                  radius: profile.radius,
-                  halfHeight: profile.halfHeight,
+                  radius: profile.radius * radialScale,
+                  halfHeight: profile.halfHeight * physicsScale.y,
                   friction: profile.friction,
                   restitution: profile.restitution,
                   mass: profile.mass,
