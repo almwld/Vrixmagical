@@ -149,8 +149,8 @@ class ObjectScanStore {
     final confidenceName = depth == null ? null : 'confidence_${index.toString().padLeft(3, '0')}.u8';
     final depthTarget = depthName == null ? null : File('${_directory.path}/$depthName');
     final confidenceTarget = confidenceName == null ? null : File('${_directory.path}/$confidenceName');
-    await view.imageFile.copy(imageTarget.path);
     try {
+      await view.imageFile.copy(imageTarget.path);
       await maskTarget.writeAsBytes(view.maskPng, flush: true);
       if (depth != null && depthTarget != null && confidenceTarget != null) {
         final depthData = ByteData(depth.valuesMeters.length * 4);
