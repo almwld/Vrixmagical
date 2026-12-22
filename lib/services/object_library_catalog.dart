@@ -328,13 +328,18 @@ class ObjectLibraryStore {
     }
 
     final file = File('${rootDirectory.path}/${segments.join('/')}');
-    if (await file.exists()) {
-      try {
+    final importedDirectory = segments.length >= 4
+        ? Directory('${rootDirectory.path}/${segments.take(3).join('/' )}')
+        : null;
+    try {
+      if (importedDirectory != null && await importedDirectory.exists()) {
+        await importedDirectory.delete(recursive: true);
+      } else if (await file.exists()) {
         await file.delete();
-      } on FileSystemException {
-        // Catalog removal is authoritative; a failed physical cleanup leaves
-        // only an orphaned private file and never a dangling visible entry.
       }
+    } on FileSystemException {
+      // Catalog removal is authoritative; a failed physical cleanup leaves
+      // only orphaned private bytes and never a dangling visible entry.
     }
   }
 
