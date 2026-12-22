@@ -75,6 +75,9 @@ class CoupledSoftBodyPhysics {
   int get activeContactCount => _contacts.values.fold<int>(
         0, (count, contacts) => count + contacts.length,
       );
+  List<String> get activeContactBodyIds => List<String>.unmodifiable(
+        _contacts.values.expand((contacts) => contacts.keys).toSet().toList()..sort(),
+      );
   int get lastAppliedReactionCount => _lastAppliedReactionCount;
   Vector3 get lastAppliedReactionImpulse =>
       Vector3.copy(_lastAppliedReactionImpulse);
