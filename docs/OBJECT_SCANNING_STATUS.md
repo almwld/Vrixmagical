@@ -7,7 +7,7 @@
 - The user can refine a foreground mask with touch prompts and save each RGB image, PNG mask, mask dimensions, prompt coordinates and 4x4 camera transform.
 - The trusted camera pose and RGB/depth are sourced from the same ARCore Frame callback. The manifest schema is now version 3 and records frame identity, RGB image timestamp, per-stream intrinsics, raw/automatic depth provenance, depth-image timestamp, reprojection state, and confidence availability.
 - Each scan is stored under the app support directory at `vrix_scans/<scan-id>/`; temporary AR captures are staged under `vrix_scans/_captures/`.
-- `scan_manifest.json` schema v2 records view index, image/mask filenames, image and mask dimensions, capture timestamp, normalized prompt, and an explicit camera-pose trust state.
+- `scan_manifest.json` schema v3 records view index, image/mask filenames, image and mask dimensions, capture timestamp, normalized prompt, camera-pose trust state, frame identity, per-stream intrinsics, depth provenance and confidence availability.
 - A scan session cannot be marked captured until at least three views are saved. The store caps a session at 80 views and uses temporary-manifest replacement.
 - The scanner is launched from the Spatial Studio's real object scanning tool. The former still-camera capture path remains available as a fallback.
 
