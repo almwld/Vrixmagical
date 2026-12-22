@@ -64,7 +64,6 @@ class ObjectScanView {
         throw const FormatException('A valid PNG foreground mask is required.');
       }
     }
-    }
     const ihdr = <int>[73, 72, 68, 82];
     for (var i = 0; i < 4; i++) {
       if (maskPng[12 + i] != ihdr[i]) {
