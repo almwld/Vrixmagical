@@ -50,9 +50,27 @@ class ObjectScanReconstructionService {
       );
     }
     final manifestFile = File(session.manifestPath);
-    final manifest = jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
+    final decodedManifest = jsonDecode(await manifestFile.readAsString());
+    if (decodedManifest is! Map<String, dynamic>) {
+      throw const FormatException('Scan manifest root must be a JSON object.');
+    }
+    final manifest = decodedManifest;
+    if (manifest['schemaVersion'] != 3 ||
+        manifest['id'] != session.id ||
+        manifest['status'] != 'captured') {
+      throw const FormatException(
+        'Scan manifest identity, schema or completion state is invalid.',
+      );
+    }
     final views = manifest['views'] as List<dynamic>? ?? const [];
-    if (views.length < 3) throw StateError('At least three saved views are required.');
+    final declaredViewCount = manifest['viewCount'];
+    if (declaredViewCount is! int ||
+        declaredViewCount != views.length ||
+        views.length != session.viewCount ||
+        views.length < 3 ||
+        views.length > 80) {
+      throw const FormatException('Scan manifest view count is inconsistent or outside supported limits.');
+    }
     final allPoints = <Vector3>[];
     var depthViews = 0;
 
@@ -120,7 +138,7 @@ class ObjectScanReconstructionService {
           isReprojected: depthInfo['isReprojected'] as bool? ?? false,
           confidenceAvailable: confidenceAvailable,
         ),
-      );
+      )..validate(requireDepth: true);
 
       final maskFile = _sessionFile(session.directory, view['mask'], 'mask');
       final maskBytes = await maskFile.readAsBytes();
