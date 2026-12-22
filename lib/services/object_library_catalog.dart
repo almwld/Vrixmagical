@@ -246,6 +246,10 @@ class ObjectLibraryStore {
         displayName: stem.isEmpty ? 'Imported model' : stem,
         meshPath: '$relativeDirectory/$originalName',
         physics: const PhysicsProfile(),
+        transform: const VrixTransform(
+          position: [0, 0.16, 0],
+          scale: [0.12, 0.12, 0.12],
+        ),
         tags: tags.isEmpty ? const ['imported', '3d-model'] : tags,
         metadata: <String, Object>{
           'userProvided': true,
