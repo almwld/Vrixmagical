@@ -395,22 +395,6 @@ class CoupledSoftBodyPhysics {
     }
   }
 
-  _NearestVertex _nearestVertex(List<double> positions, Vector3 point) {
-    var bestIndex = -1;
-    var bestDistanceSquared = double.infinity;
-    for (var i = 0; i < mesh.vertexCount; i++) {
-      final dx = positions[i * 3] - point.x;
-      final dy = positions[i * 3 + 1] - point.y;
-      final dz = positions[i * 3 + 2] - point.z;
-      final distanceSquared = dx * dx + dy * dy + dz * dz;
-      if (distanceSquared < bestDistanceSquared) {
-        bestDistanceSquared = distanceSquared;
-        bestIndex = i;
-      }
-    }
-    return _NearestVertex(bestIndex, math.sqrt(bestDistanceSquared));
-  }
-
   void _ensureActive() {
     if (_disposed) throw StateError('Coupled soft-body physics has been disposed.');
   }
