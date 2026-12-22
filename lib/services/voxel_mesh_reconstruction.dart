@@ -121,15 +121,29 @@ class ReconstructedVoxelMesh {
   }
 
   List<Vector3> _calculateNormals() {
-    final result = List<Vector3>.filled(vertices.length, Vector3.zero(), growable: false);
+    final result = List<Vector3>.generate(
+      vertices.length,
+      (_) => Vector3.zero(),
+      growable: false,
+    );
     for (var i = 0; i < triangleIndices.length; i += 3) {
-      final a = vertices[triangleIndices[i]];
-      final b = vertices[triangleIndices[i + 1]];
-      final c = vertices[triangleIndices[i + 2]];
-      final normal = (b - a).cross(c - a);
-      if (normal.length2 > 1e-18) normal.normalize();
-      for (var j = 0; j < 3; j++) {
-        result[triangleIndices[i + j]] = normal;
+      final ia = triangleIndices[i];
+      final ib = triangleIndices[i + 1];
+      final ic = triangleIndices[i + 2];
+      final a = vertices[ia];
+      final b = vertices[ib];
+      final c = vertices[ic];
+      final areaWeightedNormal = (b - a).cross(c - a);
+      if (areaWeightedNormal.length2 <= 1e-18) continue;
+      result[ia].add(areaWeightedNormal);
+      result[ib].add(areaWeightedNormal);
+      result[ic].add(areaWeightedNormal);
+    }
+    for (final normal in result) {
+      if (normal.length2 > 1e-18) {
+        normal.normalize();
+      } else {
+        normal.setValues(0, 1, 0);
       }
     }
     return result;
