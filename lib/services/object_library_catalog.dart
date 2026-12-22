@@ -203,7 +203,13 @@ class ObjectLibraryStore {
                 uri.hasFragment ||
                 uri.path.startsWith('/') ||
                 segments.isEmpty ||
-                segments.any((part) => part.isEmpty || part == '.' || part == '..')) {
+                segments.any((part) =>
+                    part.isEmpty ||
+                    part == '.' ||
+                    part == '..' ||
+                    part.contains('/') ||
+                    part.contains(r'\\') ||
+                    part.contains('\u0000'))) {
               throw FormatException('Unsafe or unsupported GLTF dependency URI: $rawUri');
             }
             dependencies.add(segments.join(Platform.pathSeparator));
