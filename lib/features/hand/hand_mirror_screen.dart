@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mediapipe_vision/mediapipe_vision.dart';
 
 import '../../app/app_theme.dart';
+import '../../services/research_runtime.dart' show FrameRequestGate;
 import 'hand_gesture_math.dart';
 
 class HandMirrorScreen extends StatefulWidget {
@@ -24,7 +25,12 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
   int _frameNumber = 0;
   bool _starting = true;
   bool _shuttingDown = false;
-  bool _frameBusy = false;
+  final FrameRequestGate _frameGate = FrameRequestGate(
+    timeout: const Duration(seconds: 2),
+  );
+  Timer? _frameWatchdog;
+  int? _pendingGeneration;
+  int? _pendingTimestamp;
   bool _pinching = false;
   final PinchGesture _pinchGesture = PinchGesture();
   Offset? _indexPosition;
@@ -89,14 +95,33 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
 
   void _onCameraFrame(CameraImage image) {
     final landmarker = _landmarker;
-    if (_shuttingDown || landmarker == null || _frameBusy) return;
+    if (_shuttingDown || landmarker == null || _frameGate.isBusy) return;
     _frameNumber++;
     if (_frameNumber % 3 != 0) return;
 
-    _frameBusy = true;
-    final now = _clock.elapsedMilliseconds;
-    _lastTimestamp = now > _lastTimestamp ? now : _lastTimestamp + 1;
+    final now = DateTime.now();
+    final generation = _frameGate.tryStart(now);
+    if (generation == null) return;
+
+    final timestamp = _clock.elapsedMilliseconds;
+    _lastTimestamp = timestamp > _lastTimestamp ? timestamp : _lastTimestamp + 1;
+    _pendingGeneration = generation;
+    _pendingTimestamp = _lastTimestamp;
     final rotation = _camera?.description.sensorOrientation ?? 0;
+    _frameWatchdog?.cancel();
+    _frameWatchdog = Timer(const Duration(seconds: 2, milliseconds: 100), () {
+      if (!_frameGate.recoverIfStale(DateTime.now())) return;
+      _pendingGeneration = null;
+      _pendingTimestamp = null;
+      if (!mounted || _shuttingDown) return;
+      setState(() {
+        _pinchGesture.reset();
+        _pinching = false;
+        _indexPosition = null;
+        _status = 'تأخر رد تتبع اليد؛ أُعيد فتح مسار الإطارات تلقائياً.';
+      });
+    });
+
     try {
       landmarker.detectAsync(
         VisionImage.deferred(
@@ -111,15 +136,36 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
         rotationDegrees: rotation,
       );
     } catch (error) {
-      _frameBusy = false;
+      _resetFrameRequest();
       if (mounted) {
         setState(() => _status = 'تعذّرت معالجة إطار الكاميرا: $error');
       }
     }
   }
 
+  void _resetFrameRequest() {
+    _frameWatchdog?.cancel();
+    _frameWatchdog = null;
+    _frameGate.reset();
+    _pendingGeneration = null;
+    _pendingTimestamp = null;
+  }
+
   void _onHandResult(HandLandmarkerResult result) {
-    _frameBusy = false;
+    final generation = _pendingGeneration;
+    final expectedTimestamp = _pendingTimestamp;
+    if (generation == null ||
+        expectedTimestamp == null ||
+        result.timestampMilliseconds != expectedTimestamp ||
+        !_frameGate.complete(generation)) {
+      // A late result from a timed-out generation must never release or
+      // overwrite the state of a newer in-flight frame.
+      return;
+    }
+    _frameWatchdog?.cancel();
+    _frameWatchdog = null;
+    _pendingGeneration = null;
+    _pendingTimestamp = null;
     if (!mounted || _shuttingDown) return;
     if (result.handLandmarks.isEmpty) {
       setState(() {
@@ -214,6 +260,7 @@ class _HandMirrorScreenState extends State<HandMirrorScreen> {
   Future<void> _shutdown() async {
     if (_shuttingDown) return;
     _shuttingDown = true;
+    _resetFrameRequest();
     final camera = _camera;
     final results = _results;
     final landmarker = _landmarker;
