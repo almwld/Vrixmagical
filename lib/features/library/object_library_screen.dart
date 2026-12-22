@@ -67,8 +67,11 @@ class _ObjectLibraryScreenState extends State<ObjectLibraryScreen> {
       return;
     }
     if (!mounted) return;
+    final isGltf = asset.object.meshPath.toLowerCase().endsWith('.gltf');
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ArSceneScreen(modelPath: path),
+      builder: (_) => ArSceneScreen(
+        modelPath: isGltf ? asset.object.meshPath : path,
+      ),
     ));
   }
 
