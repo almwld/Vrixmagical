@@ -23,15 +23,14 @@ Depth-image intrinsics are now derived from the same ARCore `imageIntrinsics` us
 
 The source now implements a bounded RGB-D reconstruction path: it reloads persisted synchronized frames, aligns depth and masks, projects masked points, fuses them into voxels, creates a voxel-derived surface, exports GLB 2.0, and bakes a static Jolt triangle-mesh collider. A structured tetrahedral volume is also generated from the fused occupancy and returned as `SoftBodyMeshData`.
 
-The scan screen passes that local-space tetrahedral mesh into the native `VrixSoftBodyFfiEngine`, creates an XPBD body, performs an initial step/state read, and advances the native solver while the scan screen remains active. This confirms source-level solver wiring; it does **not** yet render the deformed vertices, exchange contacts/impulses with Jolt, or establish stable simulation quality on a physical scan. The manifest deliberately records `solverIntegrated: false` because the scan artifact is not a proof of a validated coupled simulation.
+The scan screen creates the native `VrixSoftBodyFfiEngine` body through `VrixSoftBodySceneRuntime`, creates a Jolt kinematic sensor proxy, and uploads the initial surface to the existing AR renderer. A frame ticker advances Jolt and XPBD in a fixed sequence, uploads updated deformable vertices, and updates the visible contact probe. XPBD reaction forces are mapped back to point impulses on dynamic Jolt bodies. The manifest's `solverIntegrated` field remains a conservative artifact-level validation flag; it is not used as a claim of physical-device certification.
 
 The following remain incomplete:
 1. Higher-quality TSDF/Poisson/BPA or equivalent surface reconstruction and robust scan cleanup.
-2. Rendering the live XPBD state as a deformed surface and synchronizing its collider.
-3. Dynamic Jolt↔XPBD contact/impulse coupling and stable two-way interaction.
-4. Tetrahedral element quality optimization beyond non-zero volume and conforming face incidence.
-5. Independent GLB viewer validation, scan-to-ground-truth accuracy, and real-device performance/thermal acceptance.
-6. EdgeSAM Android ONNX inference only after licensing, model hash, and runtime compatibility are verified; MediaPipe remains the fallback.
+2. Live XPBD rendering and two-way Jolt contact/reaction feedback are wired in source; collider deformation/refresh and stable response under complex real-world contact remain to be qualified.
+3. Tetrahedral element quality optimization beyond non-zero volume and conforming face incidence.
+4. Independent GLB viewer validation, scan-to-ground-truth accuracy, and real-device performance/thermal acceptance.
+5. EdgeSAM Android ONNX inference only after licensing, model hash, and runtime compatibility are verified; MediaPipe remains the active fallback.
 
 ## Device acceptance
 
@@ -65,7 +64,7 @@ The Android bridge and Flutter consumer are now wired in source. The CI workflow
 - `lib/services/voxel_mesh_reconstruction.dart` builds a bounded exposed-voxel mesh, exports GLB 2.0 POSITION/NORMAL/index buffers, and exposes a Jolt static triangle-mesh collider bake method.
 - `test/voxel_mesh_reconstruction_test.dart` covers a dense voxel block, sparse/over-budget rejection and GLB header/length.
 - The scan screen exposes reconstruction after the capture session is completed and retains the Jolt world while the scan screen is active.
-- Remaining: higher-quality TSDF/Poisson/BPA reconstruction, watertightness/normal validation on real scans, collider simplification, live XPBD deformation rendering, dynamic Jolt↔XPBD contact coupling, and physical-device performance/thermal acceptance.
+- Remaining: higher-quality TSDF/Poisson/BPA reconstruction, watertightness/normal validation on real scans, collider simplification, contact-quality tuning, and physical-device performance/thermal acceptance.
 
 
 ## Tetrahedral volume and indexed boundary (follow-up)
@@ -80,7 +79,7 @@ Quality boundary: this is a structured voxel tetrahedralization, **not** constra
 
 ## XPBD surface-contact foundation (2026-11-17)
 
-The native XPBD backend now exposes per-vertex unilateral surface-contact constraints:
+The native XPBD backend exposes per-vertex unilateral surface-contact constraints:
 - `vrix_soft_body_set_contact` accepts a rigid-surface point, outward normal, friction coefficient and compliance. Normals are normalized and invalid geometry/material values are rejected.
 - The solver applies a non-negative XPBD normal multiplier, so contact cannot pull the soft vertex toward the rigid surface.
 - Tangential positional friction is clamped by the Coulomb bound `mu * lambda_normal`; it is not a fluid/adhesion model.
@@ -92,4 +91,4 @@ The native XPBD backend now exposes per-vertex unilateral surface-contact constr
 
 The native host smoke test now exercises a penetrating vertex against a plane, checks finite state/non-penetration, and verifies a finite reaction force.
 
-**Important boundary:** this is the XPBD-side contact primitive, not completed Jolt↔XPBD two-way coupling. The production bridge still needs stable per-step Jolt contact manifold data, coordinate-space conversion, nearest surface vertex/face mapping, contact lifetime management, and equal/opposite impulse application to dynamic Jolt bodies. Current Jolt events alone are insufficient to claim continuous manifold-level coupling. No device performance or runtime validation is implied by this source change.
+**Current coupling boundary:** `CoupledSoftBodyPhysics` now queries the Jolt sensor proxy each frame, maps overlap points/normals into XPBD-local coordinates, retains up to four stable rigid-body contact slots per XPBD vertex, clears stale slots, and applies each XPBD reaction as a point impulse to dynamic Jolt bodies. The proxy is rebuilt from bounded samples of the live XPBD surface. This is a source-integrated two-way coupling path, but it is not a full deformable collision manifold or a device-validated physical solver. Complex contact stability, mesh/collider quality and device performance still need qualification.
