@@ -211,6 +211,7 @@ class CoupledSoftBodyPhysics {
     final transform = scene.bodyWorldTransform(proxyBodyId);
     final inverse = Matrix4.inverted(transform);
     final state = engine.readState(softBody);
+    final vertexBuckets = _buildVertexBuckets(state.positions);
     // The overlap API defaults to 64 hits, which silently drops rigid
     // bodies in dense scenes. Use its documented hard cap so contact-slot
     // selection sees the complete bounded result set before deterministic
@@ -240,7 +241,7 @@ class CoupledSoftBodyPhysics {
       if (localNormal.length2 <= 1e-12) continue;
       localNormal.normalize();
 
-      final nearest = _nearestVertex(state.positions, localPoint);
+      final nearest = _nearestVertex(state.positions, localPoint, vertexBuckets);
       if (nearest.index < 0 || nearest.distance > maxContactDistance) continue;
 
       final contactsForVertex = nextContacts.putIfAbsent(
@@ -305,6 +306,59 @@ class CoupledSoftBodyPhysics {
     _contacts
       ..clear()
       ..addAll(nextContacts);
+  }
+
+
+  /// Builds a per-step spatial hash so dense scans do not perform a full
+  /// vertex walk for every Jolt overlap hit. A cell is one contact radius wide;
+  /// the 27 adjacent cells therefore contain every possible accepted contact.
+  Map<(int, int, int), List<int>> _buildVertexBuckets(List<double> positions) {
+    final buckets = <(int, int, int), List<int>>{};
+    final inverseCellSize = 1 / maxContactDistance;
+    for (var i = 0; i < mesh.vertexCount; i++) {
+      final key = (
+        (positions[i * 3] * inverseCellSize).floor(),
+        (positions[i * 3 + 1] * inverseCellSize).floor(),
+        (positions[i * 3 + 2] * inverseCellSize).floor(),
+      );
+      buckets.putIfAbsent(key, () => <int>[]).add(i);
+    }
+    return buckets;
+  }
+
+  _NearestVertex _nearestVertex(
+    List<double> positions,
+    Vector3 point,
+    Map<(int, int, int), List<int>> buckets,
+  ) {
+    final inverseCellSize = 1 / maxContactDistance;
+    final cellX = (point.x * inverseCellSize).floor();
+    final cellY = (point.y * inverseCellSize).floor();
+    final cellZ = (point.z * inverseCellSize).floor();
+    var bestIndex = -1;
+    var bestDistanceSquared = maxContactDistance * maxContactDistance;
+    for (var x = cellX - 1; x <= cellX + 1; x++) {
+      for (var y = cellY - 1; y <= cellY + 1; y++) {
+        for (var z = cellZ - 1; z <= cellZ + 1; z++) {
+          final candidates = buckets[(x, y, z)];
+          if (candidates == null) continue;
+          for (final index in candidates) {
+            final dx = positions[index * 3] - point.x;
+            final dy = positions[index * 3 + 1] - point.y;
+            final dz = positions[index * 3 + 2] - point.z;
+            final distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (distanceSquared < bestDistanceSquared) {
+              bestDistanceSquared = distanceSquared;
+              bestIndex = index;
+            }
+          }
+        }
+      }
+    }
+    return _NearestVertex(
+      bestIndex,
+      bestIndex < 0 ? double.infinity : math.sqrt(bestDistanceSquared),
+    );
   }
 
   void _applyXpbdReactions(double deltaSeconds) {
