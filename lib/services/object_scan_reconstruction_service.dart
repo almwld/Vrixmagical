@@ -42,6 +42,13 @@ class ObjectScanReconstructionService {
     if (!session.isComplete) {
       throw StateError('Finish the capture session before reconstruction.');
     }
+    if (!voxelSizeMeters.isFinite || voxelSizeMeters <= 0 ||
+        !maximumDepthMeters.isFinite || maximumDepthMeters <= 0 ||
+        pixelStride < 1 || pixelStride > 64) {
+      throw ArgumentError(
+        'Reconstruction voxel size, depth limit and pixel stride must be positive and within supported bounds.',
+      );
+    }
     final manifestFile = File(session.manifestPath);
     final manifest = jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
     final views = manifest['views'] as List<dynamic>? ?? const [];
@@ -59,8 +66,8 @@ class ObjectScanReconstructionService {
       if (width <= 0 || height <= 0 || width * height > 16000000) {
         throw const FormatException('Stored depth dimensions exceed reconstruction limits.');
       }
-      final depthFile = File('${session.directory.path}/${depthInfo['file']}');
-      final confidenceFile = File('${session.directory.path}/${depthInfo['confidenceFile']}');
+      final depthFile = _sessionFile(session.directory, depthInfo['file'], 'depth');
+      final confidenceFile = _sessionFile(session.directory, depthInfo['confidenceFile'], 'confidence');
       final bytes = await depthFile.readAsBytes();
       if (bytes.length != width * height * 4) {
         throw const FormatException('Stored depth buffer is truncated.');
@@ -88,7 +95,7 @@ class ObjectScanReconstructionService {
       }
       final frameTimestamp = (view['frameTimestampNs'] as num?)?.toInt() ?? 0;
       final rgbTimestamp = (view['rgbTimestampNs'] as num?)?.toInt() ?? 0;
-      final imageFile = File('${session.directory.path}/${view['image']}');
+      final imageFile = _sessionFile(session.directory, view['image'], 'image');
       final rgbBytes = await imageFile.readAsBytes();
       final support = depthInfo['isRaw'] == true
           ? VrixDepthSupport.rawOnly
@@ -115,7 +122,7 @@ class ObjectScanReconstructionService {
         ),
       );
 
-      final maskFile = File('${session.directory.path}/${view['mask']}');
+      final maskFile = _sessionFile(session.directory, view['mask'], 'mask');
       final maskBytes = await maskFile.readAsBytes();
       final codec = await ui.instantiateImageCodec(maskBytes);
       final imageFrame = await codec.getNextFrame();
@@ -212,6 +219,32 @@ class ObjectScanReconstructionService {
       inputPointCount: allPoints.length,
       voxelPointCount: fused.length,
     );
+  }
+
+
+  File _sessionFile(Directory directory, Object? rawName, String label) {
+    if (rawName is! String ||
+        rawName.isEmpty ||
+        rawName == '.' ||
+        rawName == '..' ||
+        rawName.contains('/') ||
+        rawName.contains(r'\\') ||
+        !RegExp(r'^[A-Za-z0-9_.-]+
+    final value = Map<String, dynamic>.from(raw as Map);
+    return CameraIntrinsics(
+      fx: (value['fx'] as num).toDouble(),
+      fy: (value['fy'] as num).toDouble(),
+      cx: (value['cx'] as num).toDouble(),
+      cy: (value['cy'] as num).toDouble(),
+      width: (value['width'] as num).toInt(),
+      height: (value['height'] as num).toInt(),
+    );
+  }
+}
+).hasMatch(rawName)) {
+      throw FormatException('Stored $label filename is invalid.');
+    }
+    return File('${directory.path}/$rawName');
   }
 
   CameraIntrinsics _intrinsics(Object? raw) {
