@@ -273,7 +273,7 @@ internal class LgWingDeckController(
                 action?.invoke("togglePhysics", emptyMap())
             }
             content.addView(physicsButton)
-            content.addView(button("حالة تكامل XPBD") {\n                action?.invoke("xpbdInfo", emptyMap())\n            })
+            content.addView(button("فتح مسح RGB-D / XPBD") {\n                action?.invoke("openXpbdScan", emptyMap())\n            })
             content.addView(label("XPBD غير متاح في إصدار المحرك الحالي؛ لا يتم تمثيل Jolt على أنه XPBD.", 10, 0xFF91A3B8.toInt()))
             content.addView(divider())
 
