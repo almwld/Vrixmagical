@@ -284,9 +284,10 @@ internal class LgWingDeckController(
             content.addView(divider())
 
             content.addView(section("تتبع اليد واللمس"))
-            content.addView(button("حالة MediaPipe / المعايرة") {
+            handButton = button("تشغيل تتبع اليد عبر MediaPipe") {
                 action?.invoke("handTrackingInfo", emptyMap())
-            })
+            }
+            content.addView(handButton)
             thresholdView = label("عتبة اللمس: 0.18", 12, 0xFFF2F6FC.toInt())
             content.addView(thresholdView)
             val slider = SeekBar(context).apply {
@@ -302,6 +303,7 @@ internal class LgWingDeckController(
                     override fun onStopTrackingTouch(seekBar: SeekBar?) {}
                 })
             }
+            thresholdSlider = slider
             content.addView(slider)
             content.addView(divider())
 
@@ -329,6 +331,8 @@ internal class LgWingDeckController(
             this.physicsButton?.text = if (enabled) "إيقاف محاكاة Jolt" else "تشغيل محاكاة Jolt"
             this.threshold = touch
             this.thresholdView?.text = "عتبة اللمس: " + String.format("%.2f", touch)
+            this.thresholdSlider?.progress = (touch * 100).toInt().coerceIn(0, 100)
+            this.handButton?.text = if (handEnabled) "إيقاف تتبع اليد عبر MediaPipe" else "تشغيل تتبع اليد عبر MediaPipe"
         }
 
         private fun label(text: String, size: Int, color: Int) = TextView(context).apply {
