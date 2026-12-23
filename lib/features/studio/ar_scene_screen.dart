@@ -294,6 +294,9 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   Future<void> _toggleArHandTracking() async {
     if (_handTrackingEnabled) {
       _handTrackingEnabled = false;
+      for (final handKey in _handGrabbedNodes.keys.toList()) {
+        _releaseHandGrab(handKey);
+      }
       final controller = _handPerception;
       _handPerception = null;
       await controller?.dispose();
