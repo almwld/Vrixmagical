@@ -13,6 +13,8 @@ import 'package:flutter_reality/models/ar_node.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vector_math/vector_math_64.dart' show Matrix4, Quaternion, Vector3;
 
+import '../perception/ar_object_scan_screen.dart';
+
 import '../../app/app_theme.dart';
 import '../../domain/vrix_object.dart';
 import '../../services/physics_scene_service.dart';
@@ -277,13 +279,15 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       case 'handTrackingInfo':
         unawaited(_toggleArHandTracking());
         break;
-      case 'xpbdInfo':
-        if (mounted) {
-          setState(() => _status = 'XPBD غير مفعّل في جلسة AR الحالية: حزمة soft-body موجودة، لكن ربط Mesh GLB ومخرجات XPBD بعارض AR لم يكتمل بعد. تبقى أجسام Jolt الصلبة مستقلة.');
-        }
-        break;
+      case 'openXpbdScan':
       case 'scanInfo':
-        setState(() { _status = 'مسح RGB-D ودمج النقاط وإعادة بناء شبكة GLB متاح من وحدة المسح؛ تحقق من نتيجة كل مسح قبل التصدير.'; });
+        if (mounted) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const ArObjectScanScreen(),
+            ),
+          );
+        }
         break;
       case 'hideDeck':
         unawaited(LgWingDeckService.instance.hide());
