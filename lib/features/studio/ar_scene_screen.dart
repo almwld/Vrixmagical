@@ -277,6 +277,11 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       case 'handTrackingInfo':
         unawaited(_toggleArHandTracking());
         break;
+      case 'xpbdInfo':
+        if (mounted) {
+          setState(() => _status = 'XPBD غير مفعّل في جلسة AR الحالية: حزمة soft-body موجودة، لكن ربط Mesh GLB ومخرجات XPBD بعارض AR لم يكتمل بعد. تبقى أجسام Jolt الصلبة مستقلة.');
+        }
+        break;
       case 'scanInfo':
         setState(() { _status = 'مسح RGB-D ودمج النقاط وإعادة بناء شبكة GLB متاح من وحدة المسح؛ تحقق من نتيجة كل مسح قبل التصدير.'; });
         break;
@@ -294,6 +299,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       await controller?.dispose();
       unawaited(VrixSettingsStore.save({'hand': false}));
       if (mounted) setState(() => _status = 'تم إيقاف تتبع اليد داخل جلسة AR.');
+      unawaited(_sendWingTelemetry(0));
       return;
     }
     final session = _session;
@@ -318,6 +324,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       _handTrackingEnabled = true;
       unawaited(VrixSettingsStore.save({'hand': true}));
       setState(() => _status = 'MediaPipe متصل بكاميرا ARCore نفسها · أظهر يدك أمام الكاميرا.');
+      unawaited(_sendWingTelemetry(0));
     } catch (error) {
       await controller.dispose();
       if (mounted) setState(() => _status = 'فشل تشغيل MediaPipe داخل AR: $error');
@@ -439,6 +446,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       physicsEnabled: _physicsEnabled,
       physicsLabel: _physics?.engineLabel ?? 'Jolt غير متاح',
       touchThreshold: _touchThreshold,
+      handTrackingEnabled: _handTrackingEnabled,
     );
   }
   bool _matricesDiffer(Matrix4 current, Matrix4 next) {
