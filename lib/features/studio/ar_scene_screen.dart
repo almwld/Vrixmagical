@@ -18,6 +18,7 @@ import '../perception/ar_object_scan_screen.dart';
 import '../../app/app_theme.dart';
 import '../../domain/vrix_object.dart';
 import '../../services/physics_scene_service.dart';
+import '../../services/ar_capability_service.dart';
 import '../../services/lg_wing_deck_service.dart';
 import '../../services/model_arabic_labels.dart';
 import '../../services/ar_session_hand_perception.dart';
@@ -73,6 +74,8 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   bool _handTrackingPending = false;
   bool _wingDeckEnabled = true;
   bool _settingsReady = false;
+  bool _cameraPermissionGranted = false;
+  bool _cameraPermissionLoading = true;
   double _touchThreshold = 0.18;
   int _telemetryFrames = 0;
   DateTime _telemetryWindow = DateTime.now();
@@ -85,6 +88,29 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_loadRuntimeSettings());
+    unawaited(_requestCameraPermission());
+  }
+
+  Future<void> _requestCameraPermission() async {
+    if (mounted) setState(() => _cameraPermissionLoading = true);
+    try {
+      final granted = await ArCapabilityService().requestCameraPermission();
+      if (!mounted) return;
+      setState(() {
+        _cameraPermissionGranted = granted;
+        _cameraPermissionLoading = false;
+        if (!granted) {
+          _status = 'يلزم السماح بإذن الكاميرا لتشغيل ARCore. فعّل إذن الكاميرا ثم أعد المحاولة.';
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _cameraPermissionLoading = false;
+        _cameraPermissionGranted = false;
+        _status = 'تعذّر طلب إذن الكاميرا: $error';
+      });
+    }
   }
 
   Future<void> _loadRuntimeSettings() async {
@@ -117,6 +143,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (!_cameraPermissionGranted) unawaited(_requestCameraPermission());
       _startPhysicsTicker();
       if (_handTrackingEnabled) unawaited(_resumeArHandTracking());
     } else {
@@ -158,14 +185,24 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     objects.onPanEnd = _onNodeInteractionEnd;
     objects.onRotationEnd = _onNodeInteractionEnd;
 
-    session.onInitialize(
+    unawaited(session.onInitialize(
       showPlanes: true,
       showFeaturePoints: false,
       handleTaps: true,
       handlePans: true,
       handleRotation: true,
-    );
-    objects.onInitialize();
+    ).then((_) {
+      if (mounted) {
+        setState(() => _status = widget.modelPath == null
+            ? 'كاميرا الواقع المعزز جاهزة · اضغط سطحاً لإضافة النموذج التجريبي.'
+            : 'جاهز لإدراج المجسم المحلي عند لمس سطح مكتشف.');
+      }
+    }).catchError((Object error) {
+      if (mounted) setState(() => _status = 'فشل تهيئة جلسة ARCore: $error');
+    }));
+    unawaited(objects.onInitialize().catchError((Object error) {
+      if (mounted) setState(() => _status = 'تعذّر تهيئة عارض المجسمات: $error');
+    }));
 
     // Keep AR camera/session startup independent from the native Jolt runtime.
     // Jolt loads a platform FFI library and allocates a native world; doing that
@@ -842,11 +879,41 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     ),
     body: Stack(
       children: [
-        ARView(
-          showPlatformType: false,
-          planeDetectionConfig: PlaneDetectionConfig.horizontalAndVertical,
-          onARViewCreated: _onCreated,
-        ),
+        if (_cameraPermissionGranted)
+          ARView(
+            showPlatformType: false,
+            planeDetectionConfig: PlaneDetectionConfig.horizontalAndVertical,
+            onARViewCreated: _onCreated,
+          )
+        else
+          Positioned.fill(
+            child: ColoredBox(
+              color: AppColors.background,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.camera_alt_outlined, size: 48, color: AppColors.primary),
+                      const SizedBox(height: 14),
+                      Text(
+                        _cameraPermissionLoading ? 'جارٍ طلب إذن الكاميرا…' : 'يلزم إذن الكاميرا لبدء الواقع المعزز',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: AppColors.text, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        onPressed: _cameraPermissionLoading ? null : _requestCameraPermission,
+                        icon: const Icon(Icons.camera_alt_rounded),
+                        label: const Text('السماح بالكاميرا والمحاولة مجدداً'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         Positioned(
           top: 16,
           left: 14,
