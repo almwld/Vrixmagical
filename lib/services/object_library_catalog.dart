@@ -284,6 +284,14 @@ class ObjectLibraryStore {
         if (await destinationDirectory.exists()) {
           await destinationDirectory.delete(recursive: true);
         }
+        final importedRoot = Directory('${rootDirectory.path}/models/imported');
+        if (await importedRoot.exists() && await importedRoot.list().isEmpty) {
+          await importedRoot.delete();
+          final modelsRoot = Directory('${rootDirectory.path}/models');
+          if (await modelsRoot.exists() && await modelsRoot.list().isEmpty) {
+            await modelsRoot.delete();
+          }
+        }
       } on FileSystemException {
         // Best-effort cleanup; no catalog entry is committed on failure.
       }
