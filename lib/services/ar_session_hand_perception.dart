@@ -144,7 +144,7 @@ class ArSessionHandPerception {
   }
 
   final Duration captureInterval;
-  final double pinchCloseThreshold;
+  double pinchCloseThreshold;
   final ValueChanged<ArHandObservation>? onObservation;
   final ValueChanged<Object>? onError;
 
@@ -157,6 +157,14 @@ class ArSessionHandPerception {
   int _lastTimestampMilliseconds = -1;
 
   bool get isRunning => _running;
+
+  void updatePinchThreshold(double value) {
+    if (!value.isFinite || value < 0.05 || value > 0.44) {
+      throw ArgumentError.value(value, 'value', 'Must be between 0.05 and 0.44.');
+    }
+    pinchCloseThreshold = value;
+    _pinchGestures.clear();
+  }
 
   Future<void> start(ARSessionManager session) async {
     await stop();
