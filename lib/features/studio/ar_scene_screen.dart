@@ -60,6 +60,8 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   DateTime? _lastArSync;
   final List<_PlacedAsset> _placed = [];
   final Set<String> _manuallyControlledNodes = <String>{};
+  final Map<String, String> _handGrabbedNodes = <String, String>{};
+  final Map<String, Vector3> _handGrabOffsets = <String, Vector3>{};
   String _status = 'بانتظار تهيئة الواقع المعزز…';
   bool _busy = false;
   bool _physicsFaultReported = false;
@@ -335,19 +337,98 @@ class _ArSceneScreenState extends State<ArSceneScreen>
 
   void _onArHandObservation(ArHandObservation observation) {
     if (!mounted || !_handTrackingEnabled) return;
+    final seenHands = <String>{};
     for (final hand in observation.hands) {
-      if (!hand.isPinching) continue;
+      final handKey = hand.handedness;
+      seenHands.add(handKey);
+      if (!hand.isPinching) {
+        _releaseHandGrab(handKey);
+        continue;
+      }
       final tip = hand.indexTipWorld;
       if (tip == null) {
-        setState(() => _status = 'تم رصد قبضة ${hand.handedness}، لكن العمق غير متاح لتحديد نقطة التلامس ثلاثية الأبعاد.');
-      } else {
-        setState(() => _status =
-            'تلامس ${hand.handedness} ثلاثي الأبعاد · '
-            'X ${tip.x.toStringAsFixed(2)}m · '
-            'Y ${tip.y.toStringAsFixed(2)}m · '
-            'Z ${tip.z.toStringAsFixed(2)}m');
+        if (mounted) {
+          setState(() => _status =
+              'تم رصد قبضة ${handKey}، لكن لا توجد عينة عمق صالحة لتحريك المجسم. وجّه الكاميرا نحو سطح مضاء.');
+        }
+        continue;
       }
-      return;
+
+      _PlacedAsset? asset;
+      final grabbedName = _handGrabbedNodes[handKey];
+      if (grabbedName != null) {
+        for (final candidate in _placed) {
+          if (candidate.node.name == grabbedName) {
+            asset = candidate;
+            break;
+          }
+        }
+      }
+      if (asset == null) {
+        var nearestDistance = 0.55;
+        for (final candidate in _placed) {
+          if (_manuallyControlledNodes.contains(candidate.node.name)) continue;
+          final worldTransform = Matrix4.copy(candidate.anchorWorldTransform)
+            ..multiply(candidate.node.transform);
+          final objectPosition = worldTransform.getTranslation();
+          final distance = objectPosition.distanceTo(tip);
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            asset = candidate;
+          }
+        }
+        if (asset == null) {
+          if (mounted) {
+            setState(() => _status =
+                'تم رصد قبضة ${handKey}؛ قرّب إصبع السبابة من مجسم مثبت (ضمن 55 سم) للإمساك به.');
+          }
+          continue;
+        }
+        final worldTransform = Matrix4.copy(asset.anchorWorldTransform)
+          ..multiply(asset.node.transform);
+        _handGrabOffsets[handKey] = worldTransform.getTranslation() - tip;
+        _handGrabbedNodes[handKey] = asset.node.name;
+        _manuallyControlledNodes.add(asset.node.name);
+      }
+
+      final offset = _handGrabOffsets[handKey] ?? Vector3.zero();
+      final targetWorld = tip + offset;
+      final anchorInverse = Matrix4.copy(asset.anchorWorldTransform)..invert();
+      final targetLocal = anchorInverse.transform3(targetWorld);
+      final localTransform = Matrix4.copy(asset.node.transform)
+        ..setTranslation(targetLocal);
+      asset.node.transform = localTransform;
+      if (asset.bodyId.isNotEmpty) {
+        final worldTransform = Matrix4.copy(asset.anchorWorldTransform)
+          ..multiply(localTransform);
+        _physics?.setBodyWorldTransform(asset.bodyId, worldTransform);
+        _physics?.resetAccumulator();
+      }
+      if (mounted) {
+        setState(() => _status =
+            'إمساك وتحريك ${asset!.identity.displayName} بيد ${handKey} · '
+            'X ${targetWorld.x.toStringAsFixed(2)}m · '
+            'Y ${targetWorld.y.toStringAsFixed(2)}m · '
+            'Z ${targetWorld.z.toStringAsFixed(2)}m');
+      }
+    }
+    for (final handKey in _handGrabbedNodes.keys.toList()) {
+      if (!seenHands.contains(handKey)) _releaseHandGrab(handKey);
+    }
+  }
+
+  void _releaseHandGrab(String handKey) {
+    final nodeName = _handGrabbedNodes.remove(handKey);
+    _handGrabOffsets.remove(handKey);
+    if (nodeName == null) return;
+    _manuallyControlledNodes.remove(nodeName);
+    for (final asset in _placed) {
+      if (asset.node.name != nodeName || asset.bodyId.isEmpty) continue;
+      final worldTransform = Matrix4.copy(asset.anchorWorldTransform)
+        ..multiply(asset.node.transform);
+      _physics?.setBodyWorldTransform(asset.bodyId, worldTransform);
+      _physics?.resetAccumulator();
+      break;
     }
   }
 
@@ -679,6 +760,8 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     if (asset.bodyId.isNotEmpty) _physics?.removeBody(asset.bodyId);
     if (asset.floorBodyId.isNotEmpty) _physics?.removeBody(asset.floorBodyId);
     _manuallyControlledNodes.remove(asset.node.name);
+    _handGrabbedNodes.removeWhere((_, nodeName) => nodeName == asset.node.name);
+    _handGrabOffsets.removeWhere((hand, _) => !_handGrabbedNodes.containsKey(hand));
     await _objects?.removeNode(asset.node);
     await _anchors?.removeAnchor(asset.anchor);
     if (mounted) {
@@ -694,6 +777,9 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     unawaited(LgWingDeckService.instance.hide());
     _stopPhysicsTicker();
     _handTrackingEnabled = false;
+    _handGrabbedNodes.clear();
+    _handGrabOffsets.clear();
+    _manuallyControlledNodes.clear();
     final handPerception = _handPerception;
     final session = _session;
     _handPerception = null;
