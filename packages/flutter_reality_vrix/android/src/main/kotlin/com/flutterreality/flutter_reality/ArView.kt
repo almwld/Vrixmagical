@@ -125,29 +125,34 @@ class ArView(
             context = viewContext,
             sharedLifecycle = lifecycle,
             sessionConfiguration = { session, config ->
-                // Keep the live camera preview independent from optional depth.
-                // Probe capability, but do not force RAW depth during session startup:
-                // some device/driver combinations fail to initialize camera background
-                // rendering when depth is enabled immediately.
-                val rawSupported = runCatching {
-                    session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)
-                }.getOrDefault(false)
+                // Use registered ARCore depth when the device advertises support.
+                // Hand-to-world interaction depends on metric depth; disabling depth
+                // unconditionally left MediaPipe with screen landmarks only and made
+                // pinch-to-object manipulation impossible.
                 val automaticSupported = runCatching {
                     session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
                 }.getOrDefault(false)
-                depthSupportStatus = when {
-                    rawSupported -> "rawAvailable"
-                    automaticSupported -> "automaticAvailable"
+                val rawSupported = runCatching {
+                    session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)
+                }.getOrDefault(false)
+                val selectedDepthMode = when {
+                    automaticSupported -> Config.DepthMode.AUTOMATIC
+                    rawSupported -> Config.DepthMode.RAW_DEPTH_ONLY
+                    else -> Config.DepthMode.DISABLED
+                }
+                depthSupportStatus = when (selectedDepthMode) {
+                    Config.DepthMode.AUTOMATIC -> "automaticEnabled"
+                    Config.DepthMode.RAW_DEPTH_ONLY -> "rawEnabled"
                     else -> "unsupported"
                 }
                 config.apply {
-                    depthMode = Config.DepthMode.DISABLED
+                    depthMode = selectedDepthMode
                     instantPlacementMode = Config.InstantPlacementMode.DISABLED
                     lightEstimationMode = Config.LightEstimationMode.ENVIRONMENTAL_HDR
                     focusMode = Config.FocusMode.AUTO
                     planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
                 }
-                Log.i(TAG, "ARCore preview configured: depth=disabled ($depthSupportStatus)")
+                Log.i(TAG, "ARCore preview configured: depth=$selectedDepthMode ($depthSupportStatus)")
             },
             onSessionFailed = { exception ->
                 val detail = exception.message?.takeIf { it.isNotBlank() }
