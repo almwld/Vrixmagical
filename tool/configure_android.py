@@ -52,6 +52,12 @@ if manifest.exists():
     # The AR plugin declares camera.ar as required=true; override that declaration
     # in the host app so devices without Google Play Services for AR can still
     # install and launch the non-AR parts of VIRIX.
+    if "android.permission.CAMERA" not in xml:
+        xml = xml.replace(
+            "<application",
+            '    <uses-permission android:name="android.permission.CAMERA" />\n    <application',
+            1,
+        )
     if "android.permission.INTERNET" not in xml:
         xml = xml.replace(
             "<application",
