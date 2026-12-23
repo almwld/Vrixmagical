@@ -128,6 +128,7 @@ wing_deck.write_text("""package com.virxmagical.virxmagical
 
 import android.app.Presentation
 import android.content.Context
+import android.content.res.ColorStateList
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
@@ -155,6 +156,7 @@ internal class LgWingDeckController(
     private var physicsEnabled = true
     private var physicsLabel = "Jolt"
     private var touchThreshold = 0.18
+    private var handTrackingEnabled = false
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) { showDeck() }
         override fun onDisplayChanged(displayId: Int) { if (presentation == null) showDeck() }
@@ -179,7 +181,8 @@ internal class LgWingDeckController(
                     physicsEnabled = values["physicsEnabled"] as? Boolean ?: physicsEnabled
                     physicsLabel = values["physicsLabel"] as? String ?: physicsLabel
                     touchThreshold = (values["touchThreshold"] as? Number)?.toDouble() ?: touchThreshold
-                    presentation?.update(fps, objectCount, physicsEnabled, physicsLabel, touchThreshold)
+                    handTrackingEnabled = values["handTrackingEnabled"] as? Boolean ?: handTrackingEnabled
+                    presentation?.update(fps, objectCount, physicsEnabled, physicsLabel, touchThreshold, handTrackingEnabled)
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -227,7 +230,9 @@ internal class LgWingDeckController(
         private var objectsView: TextView? = null
         private var physicsView: TextView? = null
         private var thresholdView: TextView? = null
+        private var thresholdSlider: SeekBar? = null
         private var physicsButton: Button? = null
+        private var handButton: Button? = null
         private var threshold = 0.18
         private var action: ((String, Map<String, Any>) -> Unit)? = null
 
@@ -268,7 +273,7 @@ internal class LgWingDeckController(
                 action?.invoke("togglePhysics", emptyMap())
             }
             content.addView(physicsButton)
-            content.addView(button("XPBD · غير مدمج بعد") { })
+            content.addView(button("حالة تكامل XPBD") {\n                action?.invoke("xpbdInfo", emptyMap())\n            })
             content.addView(label("XPBD غير متاح في إصدار المحرك الحالي؛ لا يتم تمثيل Jolt على أنه XPBD.", 10, 0xFF91A3B8.toInt()))
             content.addView(divider())
 
@@ -308,10 +313,10 @@ internal class LgWingDeckController(
         }
 
         fun refresh() {
-            update(0.0, 0, true, "Jolt", threshold)
+            update(0.0, 0, true, "Jolt", threshold, false)
         }
 
-        fun update(fps: Double, count: Int, enabled: Boolean, label: String, touch: Double) {
+        fun update(fps: Double, count: Int, enabled: Boolean, label: String, touch: Double, handEnabled: Boolean = false) {
             if (fps > 0.0) this.fpsView?.text = "FPS  " + String.format("%.0f", fps)
             this.objectsView?.text = "الأصول المثبتة: " + count
             this.physicsView?.text = label + if (enabled) ": نشط" else ": متوقف"
