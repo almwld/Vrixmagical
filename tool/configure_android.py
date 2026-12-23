@@ -352,6 +352,11 @@ internal class LgWingDeckController(
         private fun button(text: String, onClick: () -> Unit) = Button(context).apply {
             this.text = text
             isAllCaps = false
+            isEnabled = true
+            isClickable = true
+            isFocusable = true
+            backgroundTintList = ColorStateList.valueOf(0xFF45E2D1.toInt())
+            setTextColor(0xFF07151D.toInt())
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = 4
