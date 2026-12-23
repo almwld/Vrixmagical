@@ -309,8 +309,10 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       case 'touchThreshold':
         final value = data['value'];
         if (value is num) {
-          _touchThreshold = value.toDouble().clamp(0.0, 1.0).toDouble();
+          _touchThreshold = value.toDouble().clamp(0.05, 0.44).toDouble();
+          _handPerception?.updatePinchThreshold(_touchThreshold);
           unawaited(VrixSettingsStore.save({'touch': _touchThreshold}));
+          unawaited(_sendWingTelemetry(0));
         }
         break;
       case 'handTrackingInfo':
