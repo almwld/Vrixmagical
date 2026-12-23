@@ -5,6 +5,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:virxmagical/domain/captured_frame.dart';
 import 'package:virxmagical/services/object_scan_store.dart';
 
+List<int> pngMask(int width, int height) => [
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      (width >> 24) & 0xff,
+      (width >> 16) & 0xff,
+      (width >> 8) & 0xff,
+      width & 0xff,
+      (height >> 24) & 0xff,
+      (height >> 16) & 0xff,
+      (height >> 8) & 0xff,
+      height & 0xff,
+    ];
+
 void main() {
   group('ObjectScanStore', () {
     late Directory root;
@@ -22,7 +35,7 @@ void main() {
 
     ObjectScanView view(double x) => ObjectScanView(
           imageFile: source,
-          maskPng: const [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+          maskPng: pngMask(256, 256),
           width: 640,
           height: 480,
           maskWidth: 256,
@@ -91,7 +104,7 @@ void main() {
       );
       await store.addView(ObjectScanView(
         imageFile: source,
-        maskPng: const [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+        maskPng: pngMask(2, 2),
         width: 640,
         height: 480,
         maskWidth: 2,
@@ -128,6 +141,30 @@ void main() {
       await expectLater(store.addView(view(.8)), throwsStateError);
     });
 
+    test('rolls back in-memory completion when manifest commit fails', () async {
+      final store = await ObjectScanStore.create(
+        displayName: 'Desk scan',
+        rootDirectory: root,
+      );
+      await store.addView(view(.2));
+      await store.addView(view(.5));
+      await store.addView(view(.7));
+
+      final temporaryPath = '${store.directory.path}/scan_manifest.json.tmp';
+      await Directory(temporaryPath).create();
+
+      await expectLater(store.complete(), throwsA(isA<FileSystemException>()));
+      expect(store.snapshot.isComplete, isFalse);
+
+      await Directory(temporaryPath).delete(recursive: true);
+      expect(await Directory(temporaryPath).exists(), isFalse);
+
+      // The same session must remain writable after the failed completion.
+      await store.addView(view(.8));
+      expect(store.snapshot.isComplete, isFalse);
+      expect(store.snapshot.viewCount, 4);
+    });
+
     test('rejects invalid camera poses and prompt coordinates', () async {
       final store = await ObjectScanStore.create(
         displayName: 'Lamp',
@@ -137,7 +174,7 @@ void main() {
       await expectLater(
         store.addView(ObjectScanView(
           imageFile: source,
-          maskPng: const [1, 2, 3, 4, 5, 6, 7, 8],
+          maskPng: pngMask(10, 10),
           width: 10,
           height: 10,
           promptX: .5,
@@ -150,7 +187,7 @@ void main() {
       await expectLater(
         store.addView(ObjectScanView(
           imageFile: missing,
-          maskPng: const [1, 2, 3, 4, 5, 6, 7, 8],
+          maskPng: pngMask(10, 10),
           width: 10,
           height: 10,
           promptX: .5,

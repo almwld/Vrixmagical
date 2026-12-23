@@ -40,12 +40,48 @@ class ObjectScanView {
   final DateTime capturedAt;
 
   void validate() {
-    if (width < 1 || height < 1 || width > 12000 || height > 12000) {
+    if (width < 1 || height < 1 ||
+        width > 12000 || height > 12000 ||
+        width * height > 16000000) {
       throw const FormatException('Scan image dimensions are invalid.');
     }
-    if ((maskWidth != null && (maskWidth! < 1 || maskWidth! > 12000)) ||
-        (maskHeight != null && (maskHeight! < 1 || maskHeight! > 12000))) {
+    if ((maskWidth != null &&
+            (maskWidth! < 1 || maskWidth! > 12000)) ||
+        (maskHeight != null &&
+            (maskHeight! < 1 || maskHeight! > 12000)) ||
+        (maskWidth != null && maskHeight != null &&
+            maskWidth! * maskHeight! > 16000000)) {
       throw const FormatException('Scan mask dimensions are invalid.');
+    }
+    // Validate the PNG signature and IHDR before persisting bytes that will
+    // later be decoded into a potentially large native image allocation.
+    const pngSignature = <int>[137, 80, 78, 71, 13, 10, 26, 10];
+    if (maskPng.length < 24) {
+      throw const FormatException('A valid PNG foreground mask is required.');
+    }
+    for (var i = 0; i < pngSignature.length; i++) {
+      if (maskPng[i] != pngSignature[i]) {
+        throw const FormatException('A valid PNG foreground mask is required.');
+      }
+    }
+    const ihdr = <int>[73, 72, 68, 82];
+    for (var i = 0; i < 4; i++) {
+      if (maskPng[12 + i] != ihdr[i]) {
+        throw const FormatException('PNG foreground mask has no valid IHDR chunk.');
+      }
+    }
+    final maskHeader = ByteData(8);
+    for (var i = 0; i < 8; i++) {
+      maskHeader.setUint8(i, maskPng[16 + i]);
+    }
+    final pngWidth = maskHeader.getUint32(0, Endian.big);
+    final pngHeight = maskHeader.getUint32(4, Endian.big);
+    if (pngWidth < 1 || pngHeight < 1 ||
+        pngWidth > 12000 || pngHeight > 12000 ||
+        pngWidth * pngHeight > 16000000 ||
+        (maskWidth != null && pngWidth != maskWidth) ||
+        (maskHeight != null && pngHeight != maskHeight)) {
+      throw const FormatException('PNG foreground mask dimensions are invalid.');
     }
     if (cameraPose != null &&
         (cameraPose!.length != 16 || cameraPose!.any((value) => !value.isFinite))) {
@@ -59,9 +95,6 @@ class ObjectScanView {
       if (cameraPoseSynchronized != true || cameraPose == null) {
         throw const FormatException('A synchronized frame must provide its trusted camera pose.');
       }
-    }
-    if (maskPng.length < 8) {
-      throw const FormatException('A non-empty PNG foreground mask is required.');
     }
     if (!promptX.isFinite || !promptY.isFinite ||
         promptX < 0 || promptX > 1 || promptY < 0 || promptY > 1) {
@@ -122,8 +155,18 @@ class ObjectScanStore {
       id,
       name,
     );
-    await store._writeManifest();
-    return store;
+    try {
+      await store._writeManifest();
+      return store;
+    } catch (_) {
+      // A failed initial manifest must not leave an unusable orphaned session.
+      try {
+        if (await directory.exists()) await directory.delete(recursive: true);
+      } on FileSystemException {
+        // Best-effort cleanup; the failed session is never returned to callers.
+      }
+      rethrow;
+    }
   }
 
   Future<void> addView(ObjectScanView view) async {
@@ -149,8 +192,8 @@ class ObjectScanStore {
     final confidenceName = depth == null ? null : 'confidence_${index.toString().padLeft(3, '0')}.u8';
     final depthTarget = depthName == null ? null : File('${_directory.path}/$depthName');
     final confidenceTarget = confidenceName == null ? null : File('${_directory.path}/$confidenceName');
-    await view.imageFile.copy(imageTarget.path);
     try {
+      await view.imageFile.copy(imageTarget.path);
       await maskTarget.writeAsBytes(view.maskPng, flush: true);
       if (depth != null && depthTarget != null && confidenceTarget != null) {
         final depthData = ByteData(depth.valuesMeters.length * 4);
@@ -211,7 +254,14 @@ class ObjectScanStore {
       throw StateError('Capture at least three distinct views before completing a scan.');
     }
     _complete = true;
-    await _writeManifest();
+    try {
+      await _writeManifest();
+    } catch (_) {
+      // Keep the in-memory session writable when the durable completion marker
+      // could not be committed to the manifest.
+      _complete = false;
+      rethrow;
+    }
     return snapshot;
   }
 

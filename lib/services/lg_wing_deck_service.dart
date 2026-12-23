@@ -33,6 +33,7 @@ class LgWingDeckService {
     required bool physicsEnabled,
     required String physicsLabel,
     required double touchThreshold,
+    required bool handTrackingEnabled,
   }) async {
     try {
       await _channel.invokeMethod<void>('updateTelemetry', <String, Object>{
@@ -41,6 +42,7 @@ class LgWingDeckService {
         'physicsEnabled': physicsEnabled,
         'physicsLabel': physicsLabel,
         'touchThreshold': touchThreshold,
+        'handTrackingEnabled': handTrackingEnabled,
       });
     } on PlatformException {
       // The main AR session remains usable if the secondary display disappears.

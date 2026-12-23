@@ -13,10 +13,16 @@ import 'package:flutter_reality/models/ar_node.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vector_math/vector_math_64.dart' show Matrix4, Quaternion, Vector3;
 
+import '../perception/ar_object_scan_screen.dart';
+
 import '../../app/app_theme.dart';
 import '../../domain/vrix_object.dart';
 import '../../services/physics_scene_service.dart';
+import '../../services/ar_capability_service.dart';
 import '../../services/lg_wing_deck_service.dart';
+import '../../services/model_arabic_labels.dart';
+import '../../services/ar_session_hand_perception.dart';
+import '../../services/vrix_settings_store.dart';
 
 class _PlacedAsset {
   const _PlacedAsset({
@@ -37,7 +43,10 @@ class _PlacedAsset {
 }
 
 class ArSceneScreen extends StatefulWidget {
-  const ArSceneScreen({super.key});
+  const ArSceneScreen({super.key, this.modelPath, this.objectIdentity});
+
+  final String? modelPath;
+  final VrixObject? objectIdentity;
 
   @override
   State<ArSceneScreen> createState() => _ArSceneScreenState();
@@ -54,10 +63,19 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   DateTime? _lastArSync;
   final List<_PlacedAsset> _placed = [];
   final Set<String> _manuallyControlledNodes = <String>{};
+  final Map<String, String> _handGrabbedNodes = <String, String>{};
+  final Map<String, Vector3> _handGrabOffsets = <String, Vector3>{};
   String _status = 'بانتظار تهيئة الواقع المعزز…';
   bool _busy = false;
   bool _physicsFaultReported = false;
   bool _physicsEnabled = true;
+  ArSessionHandPerception? _handPerception;
+  bool _handTrackingEnabled = false;
+  bool _handTrackingPending = false;
+  bool _wingDeckEnabled = true;
+  bool _settingsReady = false;
+  bool _cameraPermissionGranted = false;
+  bool _cameraPermissionLoading = true;
   double _touchThreshold = 0.18;
   int _telemetryFrames = 0;
   DateTime _telemetryWindow = DateTime.now();
@@ -69,15 +87,69 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadRuntimeSettings());
+    unawaited(_requestCameraPermission());
+  }
+
+  Future<void> _requestCameraPermission() async {
+    if (mounted) setState(() => _cameraPermissionLoading = true);
+    try {
+      final granted = await ArCapabilityService().requestCameraPermission();
+      if (!mounted) return;
+      setState(() {
+        _cameraPermissionGranted = granted;
+        _cameraPermissionLoading = false;
+        if (!granted) {
+          _status = 'يلزم السماح بإذن الكاميرا لتشغيل ARCore. فعّل إذن الكاميرا ثم أعد المحاولة.';
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _cameraPermissionLoading = false;
+        _cameraPermissionGranted = false;
+        _status = 'تعذّر طلب إذن الكاميرا: $error';
+      });
+    }
+  }
+
+  Future<void> _loadRuntimeSettings() async {
+    try {
+      final values = await VrixSettingsStore.load();
+      if (!mounted) return;
+      setState(() {
+        _physicsEnabled = values['physics'] as bool? ?? true;
+        _handTrackingEnabled = false; // Start MediaPipe only after ARCore is ready.
+        _handTrackingPending = values['hand'] == true;
+        _wingDeckEnabled = values['wing'] as bool? ?? true;
+        _touchThreshold = (values['touch'] as num?)?.toDouble().clamp(0.0, 1.0).toDouble() ?? 0.18;
+        _settingsReady = true;
+      });
+      _showWingDeckIfEnabled();
+      if (_handTrackingPending && _session != null) {
+        _handTrackingPending = false;
+        unawaited(_toggleArHandTracking());
+      }
+    } catch (error) {
+      if (mounted) setState(() => _status = 'تعذّر تحميل إعدادات المحرك: $error');
+    }
+  }
+
+  void _showWingDeckIfEnabled() {
+    if (!_settingsReady || !_wingDeckEnabled || _session == null) return;
+    unawaited(LgWingDeckService.instance.show(onAction: _onWingDeckAction));
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (!_cameraPermissionGranted) unawaited(_requestCameraPermission());
       _startPhysicsTicker();
+      if (_handTrackingEnabled) unawaited(_resumeArHandTracking());
     } else {
       _stopPhysicsTicker();
       _physics?.resetAccumulator();
+      unawaited(_handPerception?.stop() ?? Future<void>.value());
     }
   }
 
@@ -90,7 +162,11 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     _session = session;
     _objects = objects;
     _anchors = anchors;
-    unawaited(LgWingDeckService.instance.show(onAction: _onWingDeckAction));
+    _showWingDeckIfEnabled();
+    if (_settingsReady && _handTrackingPending) {
+      _handTrackingPending = false;
+      unawaited(_toggleArHandTracking());
+    }
     session.onPlaneOrPointTap = _onSurfaceTap;
     session.onPlaneDetected = (count) {
       if (mounted) setState(() => _status = 'تم اكتشاف $count سطحاً');
@@ -109,14 +185,24 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     objects.onPanEnd = _onNodeInteractionEnd;
     objects.onRotationEnd = _onNodeInteractionEnd;
 
-    session.onInitialize(
+    unawaited(session.onInitialize(
       showPlanes: true,
       showFeaturePoints: false,
       handleTaps: true,
       handlePans: true,
       handleRotation: true,
-    );
-    objects.onInitialize();
+    ).then((_) {
+      if (mounted) {
+        setState(() => _status = widget.modelPath == null
+            ? 'كاميرا الواقع المعزز جاهزة · اضغط سطحاً لإضافة النموذج التجريبي.'
+            : 'جاهز لإدراج المجسم المحلي عند لمس سطح مكتشف.');
+      }
+    }).catchError((Object error) {
+      if (mounted) setState(() => _status = 'فشل تهيئة جلسة ARCore: $error');
+    }));
+    unawaited(objects.onInitialize().catchError((Object error) {
+      if (mounted) setState(() => _status = 'تعذّر تهيئة عارض المجسمات: $error');
+    }));
 
     // Keep AR camera/session startup independent from the native Jolt runtime.
     // Jolt loads a platform FFI library and allocates a native world; doing that
@@ -125,7 +211,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     // only after the user explicitly places the first object.
     if (mounted) {
       setState(() {
-        _status = 'كاميرا الواقع المعزز جاهزة · الفيزياء ستُهيّأ عند تثبيت أول مجسم.';
+        _status = widget.modelPath == null ? 'كاميرا الواقع المعزز جاهزة · اضغط سطحاً لإضافة النموذج التجريبي.' : 'جاهز لإدراج المجسم المحلي عند لمس سطح مكتشف.';
       });
     }
   }
@@ -217,21 +303,185 @@ class _ArSceneScreenState extends State<ArSceneScreen>
           _status = _physicsEnabled ? 'تم تشغيل محاكاة Jolt.' : 'تم إيقاف محاكاة Jolt مؤقتاً.';
         });
         _physics?.resetAccumulator();
+        unawaited(VrixSettingsStore.save({'physics': _physicsEnabled}));
         unawaited(_sendWingTelemetry(0));
         break;
       case 'touchThreshold':
         final value = data['value'];
-        if (value is num) _touchThreshold = value.toDouble().clamp(0.0, 1.0).toDouble();
+        if (value is num) {
+          _touchThreshold = value.toDouble().clamp(0.05, 0.44).toDouble();
+          _handPerception?.updatePinchThreshold(_touchThreshold);
+          unawaited(VrixSettingsStore.save({'touch': _touchThreshold}));
+          unawaited(_sendWingTelemetry(0));
+        }
         break;
       case 'handTrackingInfo':
-        setState(() { _status = 'MediaPipe يعمل حالياً في وحدة مرآة اليد؛ لم يُدمج بعد داخل جلسة AR لتجنب تعارض الكاميرا.'; });
+        unawaited(_toggleArHandTracking());
         break;
+      case 'openXpbdScan':
       case 'scanInfo':
-        setState(() { _status = 'بيانات RGB-D تحفظ من وحدة مسح الأجسام. دمج Voxel Fusion وإعادة بناء GLB لم يكتمل بعد.'; });
+        if (mounted) {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const ArObjectScanScreen(),
+            ),
+          );
+        }
         break;
       case 'hideDeck':
         unawaited(LgWingDeckService.instance.hide());
         break;
+    }
+  }
+
+  Future<void> _toggleArHandTracking() async {
+    if (_handTrackingEnabled) {
+      _handTrackingEnabled = false;
+      for (final handKey in _handGrabbedNodes.keys.toList()) {
+        _releaseHandGrab(handKey);
+      }
+      final controller = _handPerception;
+      _handPerception = null;
+      await controller?.dispose();
+      unawaited(VrixSettingsStore.save({'hand': false}));
+      if (mounted) setState(() => _status = 'تم إيقاف تتبع اليد داخل جلسة AR.');
+      unawaited(_sendWingTelemetry(0));
+      return;
+    }
+    final session = _session;
+    if (session == null) {
+      if (mounted) setState(() => _status = 'انتظر اكتمال تهيئة جلسة AR قبل تشغيل تتبع اليد.');
+      return;
+    }
+    final controller = ArSessionHandPerception(
+      pinchCloseThreshold: _touchThreshold.clamp(0.05, 0.44).toDouble(),
+      onObservation: _onArHandObservation,
+      onError: (error) {
+        if (mounted) setState(() => _status = 'تعذّر تحليل إطار AR بواسطة MediaPipe: $error');
+      },
+    );
+    try {
+      await controller.start(session);
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      _handPerception = controller;
+      _handTrackingEnabled = true;
+      unawaited(VrixSettingsStore.save({'hand': true}));
+      setState(() => _status = 'MediaPipe متصل بكاميرا ARCore نفسها · أظهر يدك أمام الكاميرا.');
+      unawaited(_sendWingTelemetry(0));
+    } catch (error) {
+      await controller.dispose();
+      if (mounted) setState(() => _status = 'فشل تشغيل MediaPipe داخل AR: $error');
+    }
+  }
+
+  Future<void> _resumeArHandTracking() async {
+    final session = _session;
+    final controller = _handPerception;
+    if (session == null || controller == null || controller.isRunning) return;
+    try {
+      await controller.start(session);
+    } catch (error) {
+      if (mounted) setState(() => _status = 'تعذّر استئناف تتبع اليد بعد العودة إلى AR: $error');
+    }
+  }
+
+  void _onArHandObservation(ArHandObservation observation) {
+    if (!mounted || !_handTrackingEnabled) return;
+    final seenHands = <String>{};
+    for (final hand in observation.hands) {
+      final handKey = hand.handedness;
+      seenHands.add(handKey);
+      if (!hand.isPinching) {
+        _releaseHandGrab(handKey);
+        continue;
+      }
+      final tip = hand.indexTipWorld;
+      if (tip == null) {
+        if (mounted) {
+          setState(() => _status =
+              'تم رصد قبضة ${handKey}، لكن لا توجد عينة عمق صالحة لتحريك المجسم. وجّه الكاميرا نحو سطح مضاء.');
+        }
+        continue;
+      }
+
+      _PlacedAsset? asset;
+      final grabbedName = _handGrabbedNodes[handKey];
+      if (grabbedName != null) {
+        for (final candidate in _placed) {
+          if (candidate.node.name == grabbedName) {
+            asset = candidate;
+            break;
+          }
+        }
+      }
+      if (asset == null) {
+        var nearestDistance = 0.55;
+        for (final candidate in _placed) {
+          if (_manuallyControlledNodes.contains(candidate.node.name)) continue;
+          final worldTransform = Matrix4.copy(candidate.anchorWorldTransform)
+            ..multiply(candidate.node.transform);
+          final objectPosition = worldTransform.getTranslation();
+          final distance = objectPosition.distanceTo(tip);
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            asset = candidate;
+          }
+        }
+        if (asset == null) {
+          if (mounted) {
+            setState(() => _status =
+                'تم رصد قبضة ${handKey}؛ قرّب إصبع السبابة من مجسم مثبت (ضمن 55 سم) للإمساك به.');
+          }
+          continue;
+        }
+        final worldTransform = Matrix4.copy(asset.anchorWorldTransform)
+          ..multiply(asset.node.transform);
+        _handGrabOffsets[handKey] = worldTransform.getTranslation() - tip;
+        _handGrabbedNodes[handKey] = asset.node.name;
+        _manuallyControlledNodes.add(asset.node.name);
+      }
+
+      final offset = _handGrabOffsets[handKey] ?? Vector3.zero();
+      final targetWorld = tip + offset;
+      final anchorInverse = Matrix4.copy(asset.anchorWorldTransform)..invert();
+      final targetLocal = anchorInverse.transform3(targetWorld);
+      final localTransform = Matrix4.copy(asset.node.transform)
+        ..setTranslation(targetLocal);
+      asset.node.transform = localTransform;
+      if (asset.bodyId.isNotEmpty) {
+        final worldTransform = Matrix4.copy(asset.anchorWorldTransform)
+          ..multiply(localTransform);
+        _physics?.setBodyWorldTransform(asset.bodyId, worldTransform);
+        _physics?.resetAccumulator();
+      }
+      if (mounted) {
+        setState(() => _status =
+            'إمساك وتحريك ${asset!.identity.displayName} بيد ${handKey} · '
+            'X ${targetWorld.x.toStringAsFixed(2)}m · '
+            'Y ${targetWorld.y.toStringAsFixed(2)}m · '
+            'Z ${targetWorld.z.toStringAsFixed(2)}m');
+      }
+    }
+    for (final handKey in _handGrabbedNodes.keys.toList()) {
+      if (!seenHands.contains(handKey)) _releaseHandGrab(handKey);
+    }
+  }
+
+  void _releaseHandGrab(String handKey) {
+    final nodeName = _handGrabbedNodes.remove(handKey);
+    _handGrabOffsets.remove(handKey);
+    if (nodeName == null) return;
+    _manuallyControlledNodes.remove(nodeName);
+    for (final asset in _placed) {
+      if (asset.node.name != nodeName || asset.bodyId.isEmpty) continue;
+      final worldTransform = Matrix4.copy(asset.anchorWorldTransform)
+        ..multiply(asset.node.transform);
+      _physics?.setBodyWorldTransform(asset.bodyId, worldTransform);
+      _physics?.resetAccumulator();
+      break;
     }
   }
 
@@ -242,6 +492,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       physicsEnabled: _physicsEnabled,
       physicsLabel: _physics?.engineLabel ?? 'Jolt غير متاح',
       touchThreshold: _touchThreshold,
+      handTrackingEnabled: _handTrackingEnabled,
     );
   }
   bool _matricesDiffer(Matrix4 current, Matrix4 next) {
@@ -263,6 +514,7 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     if (physics == null || physics.isDisposed) return;
     for (final asset in _placed) {
       if (asset.node.name != nodeName) continue;
+      if (asset.bodyId.isEmpty) break;
       final worldTransform = Matrix4.copy(asset.anchorWorldTransform)
         ..multiply(localTransform);
       physics.setBodyWorldTransform(asset.bodyId, worldTransform);
@@ -297,11 +549,41 @@ class _ArSceneScreenState extends State<ArSceneScreen>
       }
       anchorWasAdded = true;
 
+      final modelExtension =
+          widget.modelPath?.split('.').last.toLowerCase();
+      final sourceTransform = widget.objectIdentity?.transform;
+      final initialTransform = sourceTransform == null
+          ? Matrix4.compose(
+              Vector3(0, 0.16, 0),
+              Quaternion.identity(),
+              Vector3.all(0.12),
+            )
+          : Matrix4.compose(
+              Vector3(
+                sourceTransform.position[0],
+                sourceTransform.position[1],
+                sourceTransform.position[2],
+              ),
+              Quaternion(
+                sourceTransform.rotation[0],
+                sourceTransform.rotation[1],
+                sourceTransform.rotation[2],
+                sourceTransform.rotation[3],
+              )..normalize(),
+              Vector3(
+                sourceTransform.scale[0],
+                sourceTransform.scale[1],
+                sourceTransform.scale[2],
+              ),
+            );
       final node = ARNode(
-        type: NodeType.webGLB,
-        uri: _sampleModel,
-        position: Vector3(0, 0.16, 0),
-        scale: Vector3(0.12, 0.12, 0.12),
+        type: widget.modelPath == null
+            ? NodeType.webGLB
+            : modelExtension == 'gltf'
+                ? NodeType.fileSystemAppSupportGLTF2
+                : NodeType.fileSystemAppFolderGLB,
+        uri: widget.modelPath ?? _sampleModel,
+        transformation: initialTransform,
       );
       createdNode = node;
       final added = await objects.addNode(node, planeAnchor: anchor);
@@ -311,20 +593,31 @@ class _ArSceneScreenState extends State<ArSceneScreen>
         return;
       }
 
+      final sourceIdentity = widget.objectIdentity;
       final identity = VrixObject(
         id: node.name,
-        source: ObjectSource.library,
-        displayName: 'Duck sample',
-        meshPath: _sampleModel,
-        physics: const PhysicsProfile(
-          mass: 1,
-          collider: ColliderShape.box,
-          halfExtents: [0.07, 0.06, 0.09],
-          friction: 0.65,
-          restitution: 0.08,
-        ),
-        tags: const ['duck', 'bird', 'sample', 'movable'],
-        metadata: const {'assetKind': 'sample', 'format': 'glb'},
+        source: sourceIdentity?.source ?? ObjectSource.library,
+        displayName: sourceIdentity?.displayName ??
+            (widget.modelPath == null
+                ? 'بطة'
+                : ModelArabicLabels.displayName(
+                    widget.modelPath!.split('/').last
+                        .replaceAll('.glb', '')
+                        .replaceAll('.gltf', ''),
+                  )),
+        meshPath: sourceIdentity?.meshPath ?? widget.modelPath ?? _sampleModel,
+        physics: sourceIdentity?.physics ??
+            const PhysicsProfile(
+              mass: 1,
+              collider: ColliderShape.box,
+              halfExtents: [0.07, 0.06, 0.09],
+              friction: 0.65,
+              restitution: 0.08,
+            ),
+        tags: sourceIdentity?.tags ?? const ['duck', 'bird', 'sample', 'movable'],
+        transform: sourceIdentity?.transform ?? const VrixTransform(),
+        metadata: sourceIdentity?.metadata ??
+            const {'assetKind': 'sample', 'format': 'glb'},
       );
 
       var physics = _physics;
@@ -343,48 +636,143 @@ class _ArSceneScreenState extends State<ArSceneScreen>
         }
       }
       if (physics != null && !physics.isDisposed) {
-        floorBodyId = 'floor_${node.name}';
-        dynamicBodyId = 'body_${node.name}';
+        final profile = identity.physics;
+        final hasCookedCollider = profile.collider != ColliderShape.none &&
+            profile.collider != ColliderShape.triangleMesh;
+        if (hasCookedCollider) {
+          floorBodyId = 'floor_${node.name}';
+          dynamicBodyId = 'body_${node.name}';
 
-        final planeNormal = Vector3(
-          anchorTransform[4],
-          anchorTransform[5],
-          anchorTransform[6],
-        );
-        if (planeNormal.length2 > 1e-8) {
-          planeNormal.normalize();
-        } else {
-          planeNormal.setValues(0, 1, 0);
+          final planeNormal = Vector3(
+            anchorTransform[4],
+            anchorTransform[5],
+            anchorTransform[6],
+          );
+          if (planeNormal.length2 > 1e-8) {
+            planeNormal.normalize();
+          } else {
+            planeNormal.setValues(0, 1, 0);
+          }
+
+          final floorTransform = Matrix4.copy(anchorTransform)
+            ..setTranslation(
+              anchorTransform.getTranslation() - planeNormal * 0.025,
+            );
+          final bodyTransform = Matrix4.copy(anchorTransform)
+            ..multiply(node.transform);
+          physics.addStaticBox(
+            id: floorBodyId,
+            worldTransform: floorTransform,
+            halfExtents: Vector3(2, 0.025, 2),
+            friction: 0.9,
+          );
+
+          final nodeScale = node.scale;
+          final physicsScale = sourceIdentity == null
+              ? Vector3.all(1)
+              : nodeScale;
+          final halfExtents = Vector3(
+            profile.halfExtents[0] * physicsScale.x,
+            profile.halfExtents[1] * physicsScale.y,
+            profile.halfExtents[2] * physicsScale.z,
+          );
+          final radialScale = physicsScale.x > physicsScale.z
+              ? physicsScale.x
+              : physicsScale.z;
+          final hullVertices = <Vector3>[
+            for (final x in [-halfExtents.x, halfExtents.x])
+              for (final y in [-halfExtents.y, halfExtents.y])
+                for (final z in [-halfExtents.z, halfExtents.z])
+                  Vector3(x, y, z),
+          ];
+
+          if (profile.isStatic) {
+            switch (profile.collider) {
+              case ColliderShape.box:
+                physics.addStaticBox(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  halfExtents: halfExtents,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                );
+              case ColliderShape.sphere:
+                physics.addStaticSphere(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  radius: profile.radius * radialScale,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                );
+              case ColliderShape.capsule:
+                physics.addStaticCapsule(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  radius: profile.radius * radialScale,
+                  halfHeight: profile.halfHeight * physicsScale.y,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                );
+              case ColliderShape.convexHull:
+                physics.addStaticConvexHull(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  vertices: hullVertices,
+                  friction: profile.friction,
+                );
+              case ColliderShape.triangleMesh:
+              case ColliderShape.none:
+                break;
+            }
+          } else {
+            switch (profile.collider) {
+              case ColliderShape.box:
+                physics.addDynamicBox(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  halfExtents: halfExtents,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                  mass: profile.mass,
+                  continuous: profile.continuous,
+                );
+              case ColliderShape.sphere:
+                physics.addDynamicSphere(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  radius: profile.radius * radialScale,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                  mass: profile.mass,
+                  continuous: profile.continuous,
+                );
+              case ColliderShape.capsule:
+                physics.addDynamicCapsule(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  radius: profile.radius * radialScale,
+                  halfHeight: profile.halfHeight * physicsScale.y,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                  mass: profile.mass,
+                  continuous: profile.continuous,
+                );
+              case ColliderShape.convexHull:
+                physics.addDynamicConvexHull(
+                  id: dynamicBodyId,
+                  worldTransform: bodyTransform,
+                  vertices: hullVertices,
+                  friction: profile.friction,
+                  restitution: profile.restitution,
+                  mass: profile.mass,
+                  continuous: profile.continuous,
+                );
+              case ColliderShape.triangleMesh:
+              case ColliderShape.none:
+                break;
+            }
+          }
         }
-
-        final floorTransform = Matrix4.copy(anchorTransform)
-          ..setTranslation(
-            anchorTransform.getTranslation() - planeNormal * 0.025,
-          );
-        final bodyTransform = Matrix4.copy(anchorTransform)
-          ..setTranslation(
-            anchorTransform.getTranslation() + planeNormal * 0.16,
-          );
-
-        physics.addStaticBox(
-          id: floorBodyId,
-          worldTransform: floorTransform,
-          halfExtents: Vector3(2, 0.025, 2),
-          friction: 0.9,
-        );
-        physics.addDynamicBox(
-          id: dynamicBodyId,
-          worldTransform: bodyTransform,
-          halfExtents: Vector3(
-            identity.physics.halfExtents[0],
-            identity.physics.halfExtents[1],
-            identity.physics.halfExtents[2],
-          ),
-          friction: identity.physics.friction,
-          restitution: identity.physics.restitution,
-          mass: identity.physics.mass,
-          continuous: identity.physics.continuous,
-        );
       }
 
       if (!mounted) return;
@@ -400,8 +788,14 @@ class _ArSceneScreenState extends State<ArSceneScreen>
           ),
         );
         _status = physics == null
-            ? 'تم تثبيت المجسم · محرك الفيزياء غير متاح.'
-            : 'تم تثبيت المجسم · تصادم وجاذبية Jolt مفعّلان.';
+            ? 'تم تثبيت ${identity.displayName} · محرك الفيزياء غير متاح.'
+            : dynamicBodyId == null
+                ? identity.physics.collider == ColliderShape.none
+                    ? 'تم تثبيت ${identity.displayName} · دون مصادم فيزيائي.'
+                    : 'تم تثبيت ${identity.displayName} · يحتاج مصادم المثلثات إلى هندسة Mesh مطبوخة.'
+                : identity.physics.isStatic
+                    ? 'تم تثبيت ${identity.displayName} · مصادم Jolt ثابت.'
+                    : 'تم تثبيت ${identity.displayName} · تصادم وجاذبية Jolt مفعّلان.';
       });
     } catch (error) {
       if (dynamicBodyId != null) _physics?.removeBody(dynamicBodyId);
@@ -417,9 +811,11 @@ class _ArSceneScreenState extends State<ArSceneScreen>
   Future<void> _removeLast() async {
     if (_placed.isEmpty) return;
     final asset = _placed.removeLast();
-    _physics?.removeBody(asset.bodyId);
-    _physics?.removeBody(asset.floorBodyId);
+    if (asset.bodyId.isNotEmpty) _physics?.removeBody(asset.bodyId);
+    if (asset.floorBodyId.isNotEmpty) _physics?.removeBody(asset.floorBodyId);
     _manuallyControlledNodes.remove(asset.node.name);
+    _handGrabbedNodes.removeWhere((_, nodeName) => nodeName == asset.node.name);
+    _handGrabOffsets.removeWhere((hand, _) => !_handGrabbedNodes.containsKey(hand));
     await _objects?.removeNode(asset.node);
     await _anchors?.removeAnchor(asset.anchor);
     if (mounted) {
@@ -434,8 +830,18 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     WidgetsBinding.instance.removeObserver(this);
     unawaited(LgWingDeckService.instance.hide());
     _stopPhysicsTicker();
+    _handTrackingEnabled = false;
+    _handGrabbedNodes.clear();
+    _handGrabOffsets.clear();
+    _manuallyControlledNodes.clear();
+    final handPerception = _handPerception;
+    final session = _session;
+    _handPerception = null;
     _physics?.dispose();
-    _session?.dispose();
+    unawaited(() async {
+      await handPerception?.dispose();
+      await session?.dispose();
+    }());
     super.dispose();
   }
 
@@ -475,11 +881,41 @@ class _ArSceneScreenState extends State<ArSceneScreen>
     ),
     body: Stack(
       children: [
-        ARView(
-          showPlatformType: false,
-          planeDetectionConfig: PlaneDetectionConfig.horizontalAndVertical,
-          onARViewCreated: _onCreated,
-        ),
+        if (_cameraPermissionGranted)
+          ARView(
+            showPlatformType: false,
+            planeDetectionConfig: PlaneDetectionConfig.horizontalAndVertical,
+            onARViewCreated: _onCreated,
+          )
+        else
+          Positioned.fill(
+            child: ColoredBox(
+              color: AppColors.background,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.camera_alt_outlined, size: 48, color: AppColors.primary),
+                      const SizedBox(height: 14),
+                      Text(
+                        _cameraPermissionLoading ? 'جارٍ طلب إذن الكاميرا…' : 'يلزم إذن الكاميرا لبدء الواقع المعزز',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: AppColors.text, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 14),
+                      FilledButton.icon(
+                        onPressed: _cameraPermissionLoading ? null : _requestCameraPermission,
+                        icon: const Icon(Icons.camera_alt_rounded),
+                        label: const Text('السماح بالكاميرا والمحاولة مجدداً'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         Positioned(
           top: 16,
           left: 14,

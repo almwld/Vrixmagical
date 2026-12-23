@@ -50,8 +50,8 @@ class CatalogAsset {
         'Catalog entries require category, source and license metadata.',
       );
     }
-    final path = object.meshPath.replaceAll('\\', '/');
-    if (path.startsWith('/') ||
+    final path = object.meshPath;
+    if (path.contains(String.fromCharCode(92)) || path.startsWith('/') ||
         path.split('/').any((segment) => segment == '..') ||
         !RegExp(r'\.(glb|gltf)$', caseSensitive: false).hasMatch(path)) {
       throw const FormatException(
@@ -155,46 +155,212 @@ class ObjectLibraryStore {
     }
 
     final originalName = source.uri.pathSegments.isEmpty
-        ? 'model'
+        ? 'model.$extension'
         : source.uri.pathSegments.last;
-    final stem = originalName.replaceFirst(RegExp(r'\.(glb|gltf)$', caseSensitive: false), '');
+    final stem = originalName.replaceFirst(
+      RegExp(r'\.(glb|gltf)$', caseSensitive: false),
+      '',
+    );
     final safeStem = stem.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]+'), '-');
     final timestamp = DateTime.now().microsecondsSinceEpoch;
-    final fileName = '${timestamp}_${safeStem.isEmpty ? 'model' : safeStem}.$extension';
-    final relativePath = 'models/imported/$fileName';
-    final destination = File('${rootDirectory.path}/$relativePath');
-    await destination.parent.create(recursive: true);
-    await source.copy(destination.path);
+    final folderName = '${timestamp}_${safeStem.isEmpty ? 'model' : safeStem}';
+    final relativeDirectory = 'models/imported/$folderName';
+    final destinationDirectory = Directory(
+      '${rootDirectory.path}/$relativeDirectory',
+    );
+    await destinationDirectory.create(recursive: true);
 
-    final tags = safeStem.split(RegExp(r'[-_]+')).where((tag) => tag.isNotEmpty).toSet().toList();
-    final object = VrixObject(
-      id: 'import-$timestamp',
-      source: ObjectSource.imported,
-      displayName: stem.isEmpty ? 'Imported model' : stem,
-      meshPath: relativePath,
-      physics: const PhysicsProfile(),
-      tags: tags.isEmpty ? const ['imported', '3d-model'] : tags,
-      metadata: const {'userProvided': true, 'format': 'glb-or-gltf'},
-    );
-    final asset = CatalogAsset(
-      object: object,
-      category: 'imported',
-      license: 'User-provided',
-      sourceName: 'Local import',
-    );
-    asset.validate();
-    _catalog = ObjectLibraryCatalog._(
-      List.unmodifiable([..._catalog.assets, asset]),
-    );
-    await _save();
-    return asset;
+    final destination = File('${destinationDirectory.path}/$originalName');
+    var dependencyCount = 0;
+    try {
+      if (extension == 'gltf') {
+        final document = jsonDecode(await source.readAsString());
+        if (document is! Map<String, dynamic>) {
+          throw const FormatException('GLTF document root must be a JSON object.');
+        }
+        final dependencies = <String>{};
+        for (final section in ['buffers', 'images']) {
+          final entries = document[section];
+          if (entries == null) continue;
+          if (entries is! List) {
+            throw FormatException('GLTF $section must be an array.');
+          }
+          for (final entry in entries) {
+            if (entry is! Map || entry['uri'] == null) continue;
+            final rawUri = entry['uri'];
+            if (rawUri is! String || rawUri.isEmpty) {
+              throw FormatException('GLTF $section contains an invalid URI.');
+            }
+            if (rawUri.startsWith('data:')) continue;
+            if (rawUri.contains(String.fromCharCode(92))) {
+              throw const FormatException('GLTF dependency paths must use relative URI separators.');
+            }
+            final uri = Uri.parse(rawUri);
+            final segments = uri.pathSegments;
+            if (uri.hasScheme ||
+                uri.hasAuthority ||
+                uri.hasQuery ||
+                uri.hasFragment ||
+                uri.path.startsWith('/') ||
+                segments.isEmpty ||
+                segments.any((part) =>
+                    part.isEmpty ||
+                    part == '..' ||
+                    part.contains('/') ||
+                    part.contains(String.fromCharCode(92)) ||
+                    part.contains('\u0000'))) {
+              throw FormatException('Unsafe or unsupported GLTF dependency URI: $rawUri');
+            }
+            final normalizedSegments =
+                segments.where((part) => part != '.').toList(growable: false);
+            if (normalizedSegments.isEmpty) {
+              throw FormatException('GLTF dependency URI has no file path: $rawUri');
+            }
+            dependencies.add(normalizedSegments.join(Platform.pathSeparator));
+          }
+        }
+        dependencyCount = dependencies.length;
+        for (final relativeDependency in dependencies) {
+          final dependency = File(
+            '${source.parent.path}/$relativeDependency',
+          );
+          if (!await dependency.exists()) {
+            throw FileSystemException(
+              'GLTF dependency is missing: $relativeDependency',
+              dependency.path,
+            );
+          }
+          final copied = File(
+            '${destinationDirectory.path}/$relativeDependency',
+          );
+          await copied.parent.create(recursive: true);
+          await dependency.copy(copied.path);
+        }
+      }
+      await source.copy(destination.path);
+
+      final tags = safeStem
+          .split(RegExp(r'[-_]+'))
+          .where((tag) => tag.isNotEmpty)
+          .toSet()
+          .toList();
+      final object = VrixObject(
+        id: 'import-$timestamp',
+        source: ObjectSource.imported,
+        displayName: stem.isEmpty ? 'Imported model' : stem,
+        meshPath: '$relativeDirectory/$originalName',
+        physics: const PhysicsProfile(),
+        transform: const VrixTransform(
+          position: [0, 0.16, 0],
+          scale: [0.12, 0.12, 0.12],
+        ),
+        tags: tags.isEmpty ? const ['imported', '3d-model'] : tags,
+        metadata: <String, Object>{
+          'userProvided': true,
+          'format': extension,
+          'dependencyCount': dependencyCount,
+        },
+      );
+      final asset = CatalogAsset(
+        object: object,
+        category: 'imported',
+        license: 'User-provided',
+        sourceName: 'Local import',
+      );
+      asset.validate();
+      final previousCatalog = _catalog;
+      _catalog = ObjectLibraryCatalog._(
+        List.unmodifiable([..._catalog.assets, asset]),
+      );
+      try {
+        await _save();
+      } catch (_) {
+        _catalog = previousCatalog;
+        rethrow;
+      }
+      return asset;
+    } catch (_) {
+      try {
+        if (await destinationDirectory.exists()) {
+          await destinationDirectory.delete(recursive: true);
+        }
+        final importedRoot = Directory('${rootDirectory.path}/models/imported');
+        if (await importedRoot.exists() && await importedRoot.list().isEmpty) {
+          await importedRoot.delete();
+          final modelsRoot = Directory('${rootDirectory.path}/models');
+          if (await modelsRoot.exists() && await modelsRoot.list().isEmpty) {
+            await modelsRoot.delete();
+          }
+        }
+      } on FileSystemException {
+        // Best-effort cleanup; no catalog entry is committed on failure.
+      }
+      rethrow;
+    }
+  }
+
+  /// Removes a user-imported asset from the catalog and then deletes its
+  /// private copied file. Packaged/library assets are intentionally protected.
+  Future<void> deleteImportedModel(String objectId) async {
+    final index = _catalog.assets.indexWhere((asset) => asset.object.id == objectId);
+    if (index < 0) throw StateError('Unknown library asset: $objectId');
+    final asset = _catalog.assets[index];
+    if (asset.object.source != ObjectSource.imported) {
+      throw StateError('Only user-imported models can be deleted.');
+    }
+    final relative = asset.object.meshPath;
+    final segments = relative.split('/');
+    if (relative.contains(String.fromCharCode(92)) || relative.startsWith('/') ||
+        segments.length < 3 ||
+        segments.first != 'models' ||
+        segments[1] != 'imported' ||
+        segments.any((segment) => segment.isEmpty || segment == '.' || segment == '..')) {
+      throw const FormatException('Imported model path is outside the managed library folder.');
+    }
+
+    final nextAssets = List<CatalogAsset>.of(_catalog.assets)..removeAt(index);
+    final nextCatalog = ObjectLibraryCatalog._(List.unmodifiable(nextAssets));
+    final previousCatalog = _catalog;
+    _catalog = nextCatalog;
+    try {
+      await _save();
+    } catch (_) {
+      _catalog = previousCatalog;
+      rethrow;
+    }
+
+    final file = File('${rootDirectory.path}/${segments.join('/')}');
+    final importedDirectory = segments.length >= 4
+        ? Directory('${rootDirectory.path}/${segments.take(3).join('/' )}')
+        : null;
+    try {
+      if (importedDirectory != null && await importedDirectory.exists()) {
+        await importedDirectory.delete(recursive: true);
+      } else if (await file.exists()) {
+        await file.delete();
+      }
+    } on FileSystemException {
+      // Catalog removal is authoritative; a failed physical cleanup leaves
+      // only orphaned private bytes and never a dangling visible entry.
+    }
   }
 
   Future<void> _save() async {
     await _manifestFile.parent.create(recursive: true);
     final temporary = File('${_manifestFile.path}.tmp');
-    await temporary.writeAsString(jsonEncode(_catalog.toJson()), flush: true);
-    if (await _manifestFile.exists()) await _manifestFile.delete();
-    await temporary.rename(_manifestFile.path);
+    try {
+      await temporary.writeAsString(jsonEncode(_catalog.toJson()), flush: true);
+      // On Android/Linux rename replaces the destination atomically. Do not
+      // delete the previous manifest first: a failed rename must leave the
+      // last committed catalog readable.
+      await temporary.rename(_manifestFile.path);
+    } catch (_) {
+      try {
+        if (await temporary.exists()) await temporary.delete();
+      } on FileSystemException {
+        // Best-effort cleanup only; the previous manifest remains authoritative.
+      }
+      rethrow;
+    }
   }
 }

@@ -27,10 +27,11 @@ import com.google.ar.core.Frame
 import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import com.google.ar.core.TrackingState
-import com.flutterreality.flutter_reality.Serialization.deserializeMatrix4
+import com.flutterreality.flutter_reality.Serialization.deserializeArCorePose
 import com.flutterreality.flutter_reality.Serialization.serializePose
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.platform.PlatformView
 import io.github.sceneview.ar.ARSceneView
 import io.github.sceneview.ar.arcore.canHostCloudAnchor
@@ -40,6 +41,9 @@ import io.github.sceneview.ar.node.CloudAnchorNode
 import io.github.sceneview.gesture.MoveGestureDetector
 import io.github.sceneview.gesture.RotateGestureDetector
 import io.github.sceneview.math.Position
+import io.github.sceneview.geometries.Geometry
+import io.github.sceneview.node.GeometryNode
+import com.google.android.filament.RenderableManager
 import io.github.sceneview.math.Transform
 import io.github.sceneview.model.ModelInstance
 import io.github.sceneview.node.ModelNode
@@ -80,8 +84,11 @@ class ArView(
     private var sceneView: ARSceneView
     private val mainScope = CoroutineScope(Dispatchers.Main)
     private val scanChannel = MethodChannel(messenger, "flutter_reality/scan_$channelSuffix")
+    private val meshChannel = MethodChannel(messenger, "flutter_reality/mesh_$channelSuffix")
     @Volatile private var pendingScanResult: MethodChannel.Result? = null
     @Volatile private var depthSupportStatus = "notChecked"
+    @Volatile private var lastCameraTrackingState = "notAvailable"
+    @Volatile private var renderedFrameCount = 0L
     private var lastRawDepthTimestamp: Long? = null
     private var worldOriginNode: Node? = null
 
@@ -91,6 +98,8 @@ class ArView(
     private val objectFlutterApi = ARObjectFlutterApi(messenger, channelSuffix)
     private val anchorFlutterApi = ARAnchorFlutterApi(messenger, channelSuffix)
     private val nodesMap = mutableMapOf<String, ModelNode>()
+    private val deformableNodes = mutableMapOf<String, GeometryNode>()
+    private val deformableIndices = mutableMapOf<String, List<Int>>()
     private var selectedNode: Node? = null
     private val detectedPlanes = mutableSetOf<Plane>()
     private val anchorNodesMap = mutableMapOf<String, AnchorNode>()
@@ -116,20 +125,42 @@ class ArView(
             context = viewContext,
             sharedLifecycle = lifecycle,
             sessionConfiguration = { session, config ->
+                // Use registered ARCore depth when the device advertises support.
+                // Hand-to-world interaction depends on metric depth; disabling depth
+                // unconditionally left MediaPipe with screen landmarks only and made
+                // pinch-to-object manipulation impossible.
+                val automaticSupported = runCatching {
+                    session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
+                }.getOrDefault(false)
+                val rawSupported = runCatching {
+                    session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)
+                }.getOrDefault(false)
+                val selectedDepthMode = when {
+                    automaticSupported -> Config.DepthMode.AUTOMATIC
+                    rawSupported -> Config.DepthMode.RAW_DEPTH_ONLY
+                    else -> Config.DepthMode.DISABLED
+                }
+                depthSupportStatus = when (selectedDepthMode) {
+                    Config.DepthMode.AUTOMATIC -> "automaticEnabled"
+                    Config.DepthMode.RAW_DEPTH_ONLY -> "rawEnabled"
+                    else -> "unsupported"
+                }
                 config.apply {
-                    depthMode = Config.DepthMode.DISABLED
+                    depthMode = selectedDepthMode
                     instantPlacementMode = Config.InstantPlacementMode.DISABLED
                     lightEstimationMode = Config.LightEstimationMode.ENVIRONMENTAL_HDR
                     focusMode = Config.FocusMode.AUTO
-                    planeFindingMode = Config.PlaneFindingMode.DISABLED
+                    planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
                 }
+                Log.i(TAG, "ARCore preview configured: depth=$selectedDepthMode ($depthSupportStatus)")
             },
             onSessionFailed = { exception ->
-                // The lifecycle-driven session resume (e.g. after the app returns
-                // from background) can fail natively without ever reaching Dart.
-                // Surface it explicitly instead of leaving the AR view silently black.
+                val detail = exception.message?.takeIf { it.isNotBlank() }
+                    ?: exception.cause?.message?.takeIf { it.isNotBlank() }
+                    ?: exception.javaClass.simpleName
+                Log.e(TAG, "ARCore session failed: $detail", exception)
                 mainScope.launch {
-                    sessionFlutterApi.onError("AR session failed: ${exception.message}")
+                    sessionFlutterApi.onError("AR session failed (${exception.javaClass.simpleName}): $detail")
                 }
             },
         )
@@ -146,7 +177,12 @@ class ArView(
                         Handler(Looper.getMainLooper()).postDelayed({
                             if (pendingScanResult === result) {
                                 pendingScanResult = null
-                                result.error("FRAME_TIMEOUT", "No trackable RGB-D frame arrived", null)
+                                result.error(
+                                    "FRAME_TIMEOUT",
+                                    "No trackable ARCore frame arrived within 5 seconds " +
+                                        "(tracking=$lastCameraTrackingState, depth=$depthSupportStatus, frames=$renderedFrameCount)",
+                                    null,
+                                )
                             }
                         }, 5000)
                     }
@@ -154,9 +190,218 @@ class ArView(
                 else -> result.notImplemented()
             }
         }
+        meshChannel.setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "add" -> result.success(addDeformableMesh(call))
+                    "update" -> {
+                        updateDeformableMesh(call)
+                        result.success(null)
+                    }
+                    "remove" -> {
+                        removeDeformableMesh(call)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (error: Exception) {
+                result.error("DEFORMABLE_MESH_ERROR", error.message, null)
+            }
+        }
         ARSessionHostApi.setUp(messenger, SessionApiHandler(), channelSuffix)
         ARObjectHostApi.setUp(messenger, this, channelSuffix)
         ARAnchorHostApi.setUp(messenger, this, channelSuffix)
+    }
+
+    private fun meshArguments(call: MethodCall): Map<*, *> =
+        call.arguments as? Map<*, *>
+            ?: throw IllegalArgumentException("Mesh arguments must be a map.")
+
+    private fun readNumberList(value: Any?, label: String): List<Double> =
+        (value as? List<*>)?.map { item ->
+            (item as? Number)?.toDouble()
+                ?: throw IllegalArgumentException("$label must contain only numbers.")
+        } ?: throw IllegalArgumentException("$label is missing.")
+
+    private fun readIndexList(value: Any?): List<Int> =
+        (value as? List<*>)?.map { item ->
+            val number = item as? Number
+                ?: throw IllegalArgumentException("Mesh indices must contain integers.")
+            val index = number.toInt()
+            if (number.toDouble() != index.toDouble()) {
+                throw IllegalArgumentException("Mesh indices must contain integers.")
+            }
+            index
+        } ?: throw IllegalArgumentException("Mesh indices are missing.")
+
+    private fun validateMeshBuffers(
+        positions: List<Double>,
+        indices: List<Int>,
+        transform: List<Double>,
+    ) {
+        if (positions.size < 12 || positions.size % 3 != 0 ||
+            positions.size / 3 > 25000 ||
+            indices.isEmpty() || indices.size % 3 != 0 ||
+            indices.size > 150000 ||
+            positions.any { !it.isFinite() } ||
+            indices.any { it < 0 || it >= positions.size / 3 } ||
+            transform.size != 16 || transform.any { !it.isFinite() }) {
+            throw IllegalArgumentException("Mesh buffers or transform are invalid or exceed mobile limits.")
+        }
+        val sx = kotlin.math.sqrt(
+            transform[0] * transform[0] +
+                transform[1] * transform[1] +
+                transform[2] * transform[2],
+        )
+        val sy = kotlin.math.sqrt(
+            transform[4] * transform[4] +
+                transform[5] * transform[5] +
+                transform[6] * transform[6],
+        )
+        val sz = kotlin.math.sqrt(
+            transform[8] * transform[8] +
+                transform[9] * transform[9] +
+                transform[10] * transform[10],
+        )
+        if (sx <= 1e-6 || sy <= 1e-6 || sz <= 1e-6) {
+            throw IllegalArgumentException("Mesh transform must be invertible.")
+        }
+    }
+
+    private fun buildDeformableVertices(
+        positions: List<Double>,
+        indices: List<Int>,
+    ): List<Geometry.Vertex> {
+        val count = positions.size / 3
+        val normals = Array(count) { FloatArray(3) }
+        for (i in indices.indices step 3) {
+            val a = indices[i]
+            val b = indices[i + 1]
+            val c = indices[i + 2]
+            val abx = positions[b * 3] - positions[a * 3]
+            val aby = positions[b * 3 + 1] - positions[a * 3 + 1]
+            val abz = positions[b * 3 + 2] - positions[a * 3 + 2]
+            val acx = positions[c * 3] - positions[a * 3]
+            val acy = positions[c * 3 + 1] - positions[a * 3 + 1]
+            val acz = positions[c * 3 + 2] - positions[a * 3 + 2]
+            val nx = (aby * acz - abz * acy).toFloat()
+            val ny = (abz * acx - abx * acz).toFloat()
+            val nz = (abx * acy - aby * acx).toFloat()
+            for (vertex in intArrayOf(a, b, c)) {
+                normals[vertex][0] += nx
+                normals[vertex][1] += ny
+                normals[vertex][2] += nz
+            }
+        }
+        return List(count) { index ->
+            val normal = normals[index]
+            val length = kotlin.math.sqrt(
+                normal[0] * normal[0] +
+                    normal[1] * normal[1] +
+                    normal[2] * normal[2],
+            )
+            val inverseLength = if (length > 1e-8f) 1f / length else 1f
+            Geometry.Vertex(
+                position = Position(
+                    positions[index * 3].toFloat(),
+                    positions[index * 3 + 1].toFloat(),
+                    positions[index * 3 + 2].toFloat(),
+                ),
+                normal = Direction(
+                    normal[0] * inverseLength,
+                    normal[1] * inverseLength,
+                    normal[2] * inverseLength,
+                ),
+            )
+        }
+    }
+
+    private fun applyDeformableTransform(node: GeometryNode, values: List<Double>) {
+        node.position = Position(
+            values[12].toFloat(),
+            values[13].toFloat(),
+            values[14].toFloat(),
+        )
+        node.rotation = Rotation(
+            x = kotlin.math.atan2(values[6].toFloat(), values[10].toFloat()),
+            y = kotlin.math.atan2(
+                -values[2].toFloat(),
+                kotlin.math.sqrt(
+                    values[6].toFloat() * values[6].toFloat() +
+                        values[10].toFloat() * values[10].toFloat(),
+                ),
+            ),
+            z = kotlin.math.atan2(values[1].toFloat(), values[0].toFloat()),
+        )
+        node.scale = Scale(
+            x = kotlin.math.sqrt(
+                (values[0] * values[0] + values[1] * values[1] + values[2] * values[2]).toFloat(),
+            ),
+            y = kotlin.math.sqrt(
+                (values[4] * values[4] + values[5] * values[5] + values[6] * values[6]).toFloat(),
+            ),
+            z = kotlin.math.sqrt(
+                (values[8] * values[8] + values[9] * values[9] + values[10] * values[10]).toFloat(),
+            ),
+        )
+    }
+
+    private fun addDeformableMesh(call: MethodCall): Boolean {
+        val args = meshArguments(call)
+        val id = args["id"] as? String
+            ?: throw IllegalArgumentException("Mesh id is missing.")
+        if (id.isBlank() || deformableNodes.containsKey(id)) {
+            throw IllegalArgumentException("Mesh id is empty or already exists.")
+        }
+        val positions = readNumberList(args["positions"], "positions")
+        val indices = readIndexList(args["indices"])
+        val transform = readNumberList(args["transform"], "transform")
+        validateMeshBuffers(positions, indices, transform)
+        val vertices = buildDeformableVertices(positions, indices)
+        val geometry = Geometry.Builder(RenderableManager.PrimitiveType.TRIANGLES)
+            .vertices(vertices)
+            .indices(indices)
+            .build(sceneView.engine)
+        val color = (args["color"] as? Number)?.toInt() ?: 0xFF0A8F83.toInt()
+        val metallic = ((args["metallic"] as? Number)?.toFloat() ?: 0.05f).coerceIn(0f, 1f)
+        val roughness = ((args["roughness"] as? Number)?.toFloat() ?: 0.72f).coerceIn(0f, 1f)
+        val material = sceneView.materialLoader.createColorInstance(color, metallic, roughness)
+        val node = GeometryNode(sceneView.engine, geometry, material).apply {
+            name = id
+        }
+        applyDeformableTransform(node, transform)
+        sceneView.addChildNode(node)
+        deformableNodes[id] = node
+        deformableIndices[id] = indices
+        return true
+    }
+
+    private fun updateDeformableMesh(call: MethodCall) {
+        val args = meshArguments(call)
+        val id = args["id"] as? String
+            ?: throw IllegalArgumentException("Mesh id is missing.")
+        val node = deformableNodes[id]
+            ?: throw IllegalArgumentException("Deformable mesh $id was not found.")
+        val positions = readNumberList(args["positions"], "positions")
+        val indices = deformableIndices[id]
+            ?: throw IllegalStateException("Deformable mesh topology is missing.")
+        val transform = readNumberList(args["transform"], "transform")
+        if (positions.size != node.geometry.vertices.size * 3) {
+            throw IllegalArgumentException("Deformable mesh vertex count cannot change during an update.")
+        }
+        validateMeshBuffers(positions, indices, transform)
+        node.updateGeometry(buildDeformableVertices(positions, indices), listOf(indices))
+        applyDeformableTransform(node, transform)
+    }
+
+    private fun removeDeformableMesh(call: MethodCall) {
+        val args = meshArguments(call)
+        val id = args["id"] as? String
+            ?: throw IllegalArgumentException("Mesh id is missing.")
+        val node = deformableNodes.remove(id) ?: return
+        deformableIndices.remove(id)
+        sceneView.removeChildNode(node)
+        node.destroy()
     }
 
     private suspend fun disableCameraImpl() {
@@ -207,6 +452,9 @@ class ArView(
             3 -> { // fileSystemAppFolderGLTF2
                 val baseDir = File(viewContext.getApplicationInfo().dataDir, "app_flutter")
                 fileLocation = resolveWithinBaseDir(baseDir, fileLocation) ?: return null
+            }
+            4 -> { // fileSystemAppSupportGLTF2
+                fileLocation = resolveWithinBaseDir(viewContext.filesDir, fileLocation) ?: return null
             }
             else -> {
                 return null
@@ -344,10 +592,8 @@ class ArView(
 
             sceneView.session?.let { session ->
                 session.configure(session.config.apply {
-                    val rawSupported = session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)
-                    val autoSupported = session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
-                    depthSupportStatus = when { rawSupported -> "rawOnly"; autoSupported -> "automatic"; else -> "unsupported" }
-                    depthMode = when { rawSupported -> Config.DepthMode.RAW_DEPTH_ONLY; autoSupported -> Config.DepthMode.AUTOMATIC; else -> Config.DepthMode.DISABLED }
+                    // Normal AR preview must not depend on the optional depth pipeline.
+                    depthMode = Config.DepthMode.DISABLED
                     planeFindingMode = when (config.planeDetectionConfig.toInt()) {
                         1 -> Config.PlaneFindingMode.HORIZONTAL
                         2 -> Config.PlaneFindingMode.VERTICAL
@@ -387,6 +633,8 @@ class ArView(
                             // rendered frame, for the entire time the AR view was active. Reusing
                             // the already-updated frame avoids that duplicate per-frame cost.
                             frame?.let { frame ->
+                                renderedFrameCount += 1
+                                lastCameraTrackingState = frame.camera.trackingState.name
                                 tryCaptureSynchronizedFrame(frame)
                                 if (showAnimatedGuide) {
                                     frame.getUpdatedTrackables(Plane::class.java).forEach { plane ->
@@ -650,9 +898,6 @@ class ArView(
         val isRaw: Boolean, val isReprojected: Boolean, val intrinsics: Map<String, Any>,
     )
 
-    private fun intrinsicsMap(fx: Float, fy: Float, cx: Float, cy: Float, w: Int, h: Int) =
-        mapOf<String, Any>("fx" to fx.toDouble(), "fy" to fy.toDouble(), "cx" to cx.toDouble(),
-            "cy" to cy.toDouble(), "width" to w, "height" to h)
 
     private fun copyYuv(image: Image): ByteArray {
         val w=image.width; val h=image.height
@@ -674,6 +919,22 @@ class ArView(
         return out.toByteArray()
     }
 
+    private fun intrinsicsMap(
+        fx: Float,
+        fy: Float,
+        cx: Float,
+        cy: Float,
+        width: Int,
+        height: Int,
+    ): Map<String, Any> = mapOf(
+        "fx" to fx.toDouble(),
+        "fy" to fy.toDouble(),
+        "cx" to cx.toDouble(),
+        "cy" to cy.toDouble(),
+        "width" to width,
+        "height" to height,
+    )
+
     private fun copyDepth(frame: Frame, image: Image, confidenceImage: Image?, raw: Boolean): DepthCopy {
         val w=image.width; val h=image.height; val p=image.planes[0]; val src=p.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val values=ByteBuffer.allocate(w*h*4).order(ByteOrder.LITTLE_ENDIAN)
@@ -691,12 +952,16 @@ class ArView(
             }
             hasConfidence=true
         } else confidence.fill(0xff.toByte())
-        val intr=frame.camera.textureIntrinsics; val f=intr.focalLength; val c=intr.principalPoint; val d=intr.imageDimensions
-        val sx=w.toFloat()/d[0]; val sy=h.toFloat()/d[1]; val timestamp=image.timestamp
+        // Depth and the CPU RGB image are registered to the same camera image
+        // intrinsics. Texture intrinsics can describe a cropped GPU texture and
+        // would shift the RGB-D projection on devices with a different crop.
+        val intr=frame.camera.imageIntrinsics; val f=intr.focalLength; val c=intr.principalPoint; val d=intr.imageDimensions
+        val scaledIntrinsics = scaleDepthIntrinsics(f[0], f[1], c[0], c[1], d[0], d[1], w, h)
+        val timestamp=image.timestamp
         val reprojection=raw && lastRawDepthTimestamp==timestamp
         if(raw) lastRawDepthTimestamp=timestamp
         return DepthCopy(w,h,timestamp,values.array(),confidence,hasConfidence,raw,reprojection,
-            intrinsicsMap(f[0]*sx,f[1]*sy,c[0]*sx,c[1]*sy,w,h))
+            scaledIntrinsics.toChannelMap())
     }
 
     private fun tryCaptureSynchronizedFrame(frame: Frame) {
@@ -851,22 +1116,13 @@ class ArView(
     override suspend fun addAnchor(anchor: AnchorMessage): Boolean {
         if (anchor.type.toInt() != 0) return false // only plane anchors are supported
         return try {
-            val transform = ArrayList(anchor.transformation)
-            val (position, rotation) = deserializeMatrix4(transform)
-
-            val pose = Pose(
-                floatArrayOf(position.x, position.y, position.z),
-                floatArrayOf(rotation.x, rotation.y, rotation.z, 1f),
-            )
-
+            val pose = deserializeArCorePose(anchor.transformation)
             val arAnchor = sceneView.session?.createAnchor(pose) ?: return false
-            val anchorNode = AnchorNode(sceneView.engine, arAnchor)
-            try {
-                anchorNode.transform = Transform(position = position, rotation = rotation)
-            } catch (e: Exception) {
-                Log.w(TAG, "Transform warning suppressed: ${e.message}")
-            }
 
+            // AnchorNode owns the anchor's world pose and continuously follows
+            // ARCore tracking updates. Do not overwrite it with a second local
+            // transform; doing so applies the placement transform twice.
+            val anchorNode = AnchorNode(sceneView.engine, arAnchor)
             sceneView.addChildNode(anchorNode)
             anchorNodesMap[anchor.name] = anchorNode
             true
@@ -1001,12 +1257,19 @@ class ArView(
         isTornDown = true
         Log.i(TAG, "dispose: viewId=$viewId lifecycleState=${lifecycle.currentState}")
         scanChannel.setMethodCallHandler(null)
+        meshChannel.setMethodCallHandler(null)
         pendingScanResult?.let { it.error("SESSION_DISPOSED", "AR view disposed", null) }
         pendingScanResult = null
         ARSessionHostApi.setUp(messenger, null, channelSuffix)
         ARObjectHostApi.setUp(messenger, null, channelSuffix)
         ARAnchorHostApi.setUp(messenger, null, channelSuffix)
         nodesMap.clear()
+        deformableNodes.values.toList().forEach { node ->
+            sceneView.removeChildNode(node)
+            node.destroy()
+        }
+        deformableNodes.clear()
+        deformableIndices.clear()
         sceneView.destroy()
         pointCloudNodes.toList().forEach { removePointCloudNode(it) }
         pointCloudModelInstances.clear()

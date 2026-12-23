@@ -17,8 +17,13 @@ jobs:
   analyze-test-build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      APPETIZE_API_TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Validate unified AI delegation and memory
+        run: python3 tool/validate_ai_handoff.py
 
       - name: Native XPBD solver regression
         run: |
@@ -45,6 +50,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Test Android ARCore anchor pose conversion
+        run: cd android && ./gradlew :flutter_reality:testDebugUnitTest
+
       - name: Verify local XPBD plugin resolution
         run: |
           python - <<'PY'
@@ -62,18 +70,36 @@ jobs:
         run: dart run mediapipe_core:bundle_models
 
       - name: Format source
-        run: dart format lib test packages/vrix_soft_body/lib
+        run: dart format lib test packages/vrix_soft_body/lib packages/flutter_reality_vrix/lib packages/flutter_reality_vrix/test
 
       - name: Verify formatting
-        run: dart format --output=none --set-exit-if-changed lib test packages/vrix_soft_body/lib
+        run: dart format --output=none --set-exit-if-changed lib test packages/vrix_soft_body/lib packages/flutter_reality_vrix/lib packages/flutter_reality_vrix/test
 
-      - name: Analyze app and native plugin Dart API
+      - name: Analyze app and integrated Flutter plugin Dart APIs
         run: |
-          flutter analyze --no-fatal-infos
-          dart analyze packages/vrix_soft_body
+          flutter analyze --no-fatal-infos lib test packages/vrix_soft_body packages/flutter_reality_vrix
+
+      - name: Generate, analyze and test the vendored just_jolt package independently
+        working-directory: just-jolt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libclang-dev
+          dart pub get
+          dart run ffigen --config ffigen.yaml
+          dart analyze lib test
+          dart test --reporter expanded
 
       - name: Unit and widget tests
+        env:
+          # Exercise the same native XPBD ABI in host integration tests.
+          LD_LIBRARY_PATH: /tmp/vrix-soft-body-native
         run: flutter test --reporter expanded
+
+      - name: Flutter AR plugin package tests
+        working-directory: packages/flutter_reality_vrix
+        run: |
+          flutter pub get
+          flutter test --reporter expanded
 
       - name: Android debug APK
         run: flutter build apk --debug
@@ -91,6 +117,8 @@ jobs:
           unzip -Z1 build/app/outputs/flutter-apk/app-debug.apk | tee /tmp/debug-apk-files.txt
           grep -Ei '^lib/arm64-v8a/[^/]*jolt[^/]*\.so$' /tmp/debug-apk-files.txt
           grep -F 'lib/arm64-v8a/libvrix_soft_body.so' /tmp/debug-apk-files.txt
+          grep -F 'lib/arm64-v8a/libsplatkit.so' /tmp/debug-apk-files.txt
+          python3 tool/verify_android_elf_alignment.py --archive build/app/outputs/flutter-apk/app-debug.apk --entry lib/arm64-v8a/libsplatkit.so
 
       - name: Android release APK
         run: flutter build apk --release
@@ -100,18 +128,59 @@ jobs:
           unzip -Z1 build/app/outputs/flutter-apk/app-release.apk | tee /tmp/release-apk-files.txt
           grep -Ei '^lib/arm64-v8a/[^/]*jolt[^/]*\.so$' /tmp/release-apk-files.txt
           grep -F 'lib/arm64-v8a/libvrix_soft_body.so' /tmp/release-apk-files.txt
+          grep -F 'lib/arm64-v8a/libsplatkit.so' /tmp/release-apk-files.txt
+          python3 tool/verify_android_elf_alignment.py --archive build/app/outputs/flutter-apk/app-release.apk --entry lib/arm64-v8a/libsplatkit.so
 
       - name: Android split release APKs
         run: flutter build apk --release --split-per-abi
 
-      - name: Verify split APK outputs and native libraries
+      - name: Verify split APK outputs, signatures and native libraries
+        shell: bash
         run: |
-          ls -lh build/app/outputs/flutter-apk/app-*-release.apk
-          ARM64_APK=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          test -s "$ARM64_APK"
-          unzip -Z1 "$ARM64_APK" | tee /tmp/split-arm64-files.txt
-          grep -Ei '^lib/arm64-v8a/[^/]*jolt[^/]*\.so$' /tmp/split-arm64-files.txt
-          grep -F 'lib/arm64-v8a/libvrix_soft_body.so' /tmp/split-arm64-files.txt
+          set -euo pipefail
+          APKSIGNER="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            apk="build/app/outputs/flutter-apk/app-${abi}-release.apk"
+            test -s "$apk"
+            "$APKSIGNER" verify --verbose "$apk"
+            contents="$(unzip -Z1 "$apk")"
+            grep -F "lib/$abi/" <<<"$contents"
+            if [[ "$abi" == "arm64-v8a" ]]; then
+              # The soft-body plugin currently ships arm64-v8a only.
+              # Require native physics libraries on the supported production ABI.
+              grep -Ei "^lib/$abi/[^/]*jolt[^/]*\\.so$" <<<"$contents"
+              grep -F "lib/$abi/libvrix_soft_body.so" <<<"$contents"
+              grep -F "lib/$abi/libsplatkit.so" <<<"$contents"
+              python3 tool/verify_android_elf_alignment.py --archive "$apk" --entry "lib/$abi/libsplatkit.so"
+              echo "Verified signed APK and native physics libraries for $abi: $(stat -c%s "$apk") bytes"
+            else
+              echo "Verified signed Flutter split APK for $abi (native physics plugin is arm64-v8a only): $(stat -c%s "$apk") bytes"
+            fi
+          done
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: virxmagical-arm64-v8a
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: virxmagical-armeabi-v7a
+          path: build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: virxmagical-x86_64
+          path: build/app/outputs/flutter-apk/app-x86_64-release.apk
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Android release App Bundle
         run: flutter build appbundle --release
@@ -121,14 +190,90 @@ jobs:
           unzip -Z1 build/app/outputs/bundle/release/app-release.aab | tee /tmp/release-aab-files.txt
           grep -Ei '^base/lib/arm64-v8a/[^/]*jolt[^/]*\.so$' /tmp/release-aab-files.txt
           grep -F 'base/lib/arm64-v8a/libvrix_soft_body.so' /tmp/release-aab-files.txt
+          grep -F 'base/lib/arm64-v8a/libsplatkit.so' /tmp/release-aab-files.txt
+          python3 tool/verify_android_elf_alignment.py --archive build/app/outputs/bundle/release/app-release.aab --entry base/lib/arm64-v8a/libsplatkit.so
 
-      - name: Upload release artifacts
+      - name: Upload universal release APK
         uses: actions/upload-artifact@v4
         with:
-          name: virxmagical-release-apk-and-aab
-          path: |
-            build/app/outputs/flutter-apk/app-release.apk
-            build/app/outputs/flutter-apk/app-*-release.apk
-            build/app/outputs/bundle/release/app-release.aab
+          name: virxmagical-universal-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Upload Android App Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: virxmagical-release-aab
+          path: build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 30
+
+      # Upload only for pushes/manual runs and trusted same-repository PRs.
+      # Fork PRs never receive the Appetize API token.
+      - name: Upload ARM64 release APK to Appetize
+        id: appetize-upload
+        if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && env.APPETIZE_API_TOKEN != '' }}
+        uses: appetizeio/github-action-appetize@v1.1.0
+        with:
+          apiToken: ${{ secrets.APPETIZE_API_TOKEN }}
+          publicKey: ${{ secrets.APPETIZE_PUBLIC_KEY }}
+          appFile: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          platform: android
+          note: VIRIX ${{ github.ref_name }} · ${{ github.sha }}
+          timeout: 300
+          buttonText: Open VIRIX in Appetize
+          postSessionButtonText: Launch VIRIX in Appetize
+
+      - name: Publish VIRIX build summary
+        if: ${{ always() }}
+        env:
+          APPETIZE_OUTCOME: ${{ steps.appetize-upload.outcome }}
+          APPETIZE_PUBLIC_KEY: ${{ steps.appetize-upload.outputs.publicKey }}
+          APPETIZE_API_TOKEN: ${{ secrets.APPETIZE_API_TOKEN }}
+          BUILD_STATUS: ${{ job.status }}
+          ARM64_APK: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+        run: |
+          {
+            echo "## VIRIX — Build summary"
+            echo
+            echo "| Field | Result |"
+            echo "|---|---|"
+            echo "| Build | **${BUILD_STATUS}** |"
+            echo "| Branch | \`${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}\` |"
+            echo "| Commit | \`${GITHUB_SHA:0:12}\` |"
+            if [ -s "$ARM64_APK" ]; then
+              echo "| ARM64 APK | $(du -h "$ARM64_APK" | cut -f1) |"
+            else
+              echo "| ARM64 APK | Not produced |"
+            fi
+            echo
+            echo "### Appetize cloud test"
+            if [ "$APPETIZE_OUTCOME" = "success" ] && [ -n "$APPETIZE_PUBLIC_KEY" ]; then
+              echo
+              echo "[Open VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)"
+              echo "[Launch VIRIX in Appetize](https://appetize.io/app/$APPETIZE_PUBLIC_KEY)"
+              echo
+              echo "Appetize upload completed successfully for the arm64-v8a release APK."
+            elif [ -z "$APPETIZE_API_TOKEN" ]; then
+              echo
+              echo "Skipped: configure APPETIZE_API_TOKEN in repository Actions secrets."
+            elif [ "$APPETIZE_OUTCOME" = "skipped" ]; then
+              echo
+              echo "Skipped for this event or untrusted pull request."
+            else
+              echo
+              echo "Appetize upload failed or did not return an app public key. Check the upload step."
+            fi
+            echo
+            echo "---"
+            echo "Generated automatically at run-time by GitHub Actions."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify regenerated just_jolt FFI bindings are committed
+        run: |
+          if ! git diff --quiet -- just-jolt/lib/src/native/bindings.g.dart; then
+            echo "::error::Generated FFI bindings are stale. Regenerate them locally and commit the updated bindings."
+            git diff -- just-jolt/lib/src/native/bindings.g.dart
+            exit 1
+          fi

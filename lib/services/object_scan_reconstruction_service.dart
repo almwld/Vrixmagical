@@ -42,10 +42,35 @@ class ObjectScanReconstructionService {
     if (!session.isComplete) {
       throw StateError('Finish the capture session before reconstruction.');
     }
+    if (!voxelSizeMeters.isFinite || voxelSizeMeters <= 0 ||
+        !maximumDepthMeters.isFinite || maximumDepthMeters <= 0 ||
+        pixelStride < 1 || pixelStride > 64) {
+      throw ArgumentError(
+        'Reconstruction voxel size, depth limit and pixel stride must be positive and within supported bounds.',
+      );
+    }
     final manifestFile = File(session.manifestPath);
-    final manifest = jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
+    final decodedManifest = jsonDecode(await manifestFile.readAsString());
+    if (decodedManifest is! Map<String, dynamic>) {
+      throw const FormatException('Scan manifest root must be a JSON object.');
+    }
+    final manifest = decodedManifest;
+    if (manifest['schemaVersion'] != 3 ||
+        manifest['id'] != session.id ||
+        manifest['status'] != 'captured') {
+      throw const FormatException(
+        'Scan manifest identity, schema or completion state is invalid.',
+      );
+    }
     final views = manifest['views'] as List<dynamic>? ?? const [];
-    if (views.length < 3) throw StateError('At least three saved views are required.');
+    final declaredViewCount = manifest['viewCount'];
+    if (declaredViewCount is! int ||
+        declaredViewCount != views.length ||
+        views.length != session.viewCount ||
+        views.length < 3 ||
+        views.length > 80) {
+      throw const FormatException('Scan manifest view count is inconsistent or outside supported limits.');
+    }
     final allPoints = <Vector3>[];
     var depthViews = 0;
 
@@ -59,8 +84,8 @@ class ObjectScanReconstructionService {
       if (width <= 0 || height <= 0 || width * height > 16000000) {
         throw const FormatException('Stored depth dimensions exceed reconstruction limits.');
       }
-      final depthFile = File('${session.directory.path}/${depthInfo['file']}');
-      final confidenceFile = File('${session.directory.path}/${depthInfo['confidenceFile']}');
+      final depthFile = _sessionFile(session.directory, depthInfo['file'], 'depth');
+      final confidenceFile = _sessionFile(session.directory, depthInfo['confidenceFile'], 'confidence');
       final bytes = await depthFile.readAsBytes();
       if (bytes.length != width * height * 4) {
         throw const FormatException('Stored depth buffer is truncated.');
@@ -88,7 +113,7 @@ class ObjectScanReconstructionService {
       }
       final frameTimestamp = (view['frameTimestampNs'] as num?)?.toInt() ?? 0;
       final rgbTimestamp = (view['rgbTimestampNs'] as num?)?.toInt() ?? 0;
-      final imageFile = File('${session.directory.path}/${view['image']}');
+      final imageFile = _sessionFile(session.directory, view['image'], 'image');
       final rgbBytes = await imageFile.readAsBytes();
       final support = depthInfo['isRaw'] == true
           ? VrixDepthSupport.rawOnly
@@ -113,14 +138,45 @@ class ObjectScanReconstructionService {
           isReprojected: depthInfo['isReprojected'] as bool? ?? false,
           confidenceAvailable: confidenceAvailable,
         ),
-      );
+      )..validate(requireDepth: true);
 
-      final maskFile = File('${session.directory.path}/${view['mask']}');
+      final maskFile = _sessionFile(session.directory, view['mask'], 'mask');
       final maskBytes = await maskFile.readAsBytes();
+      const pngSignature = <int>[137, 80, 78, 71, 13, 10, 26, 10];
+      const ihdr = <int>[73, 72, 68, 82];
+      if (maskBytes.length < 24) {
+        throw const FormatException('Stored segmentation mask is not a valid PNG.');
+      }
+      for (var i = 0; i < pngSignature.length; i++) {
+        if (maskBytes[i] != pngSignature[i]) {
+          throw const FormatException('Stored segmentation mask is not a valid PNG.');
+        }
+      }
+      for (var i = 0; i < ihdr.length; i++) {
+        if (maskBytes[12 + i] != ihdr[i]) {
+          throw const FormatException('Stored segmentation mask has no valid IHDR chunk.');
+        }
+      }
+      final maskHeader = ByteData.sublistView(maskBytes, 16, 24);
+      final declaredMaskWidth = maskHeader.getUint32(0, Endian.big);
+      final declaredMaskHeight = maskHeader.getUint32(4, Endian.big);
+      if (declaredMaskWidth < 1 ||
+          declaredMaskHeight < 1 ||
+          declaredMaskWidth > 12000 ||
+          declaredMaskHeight > 12000 ||
+          declaredMaskWidth * declaredMaskHeight > 16000000) {
+        throw const FormatException('Stored segmentation mask exceeds the decode budget.');
+      }
       final codec = await ui.instantiateImageCodec(maskBytes);
-      final imageFrame = await codec.getNextFrame();
-      final maskImage = imageFrame.image;
+      ui.Image? maskImage;
       try {
+        final imageFrame = await codec.getNextFrame();
+        maskImage = imageFrame.image;
+        if (maskImage.width > 12000 ||
+            maskImage.height > 12000 ||
+            maskImage.width * maskImage.height > 16000000) {
+          throw const FormatException('Decoded segmentation mask exceeds the image budget.');
+        }
         final rgba = await maskImage.toByteData(format: ui.ImageByteFormat.rawRgba);
         if (rgba == null) throw StateError('Unable to decode a saved segmentation mask.');
         final alpha = Uint8List(maskImage.width * maskImage.height);
@@ -143,7 +199,7 @@ class ObjectScanReconstructionService {
           pixelStride: pixelStride,
         ));
       } finally {
-        maskImage.dispose();
+        maskImage?.dispose();
         codec.dispose();
       }
       depthViews++;
@@ -212,6 +268,21 @@ class ObjectScanReconstructionService {
       inputPointCount: allPoints.length,
       voxelPointCount: fused.length,
     );
+  }
+
+
+
+  File _sessionFile(Directory directory, Object? rawName, String label) {
+    if (rawName is! String ||
+        rawName.isEmpty ||
+        rawName == '.' ||
+        rawName == '..' ||
+        rawName.contains('/') ||
+        rawName.contains(r'\') ||
+        !RegExp(r'^[A-Za-z0-9_.-]+$').hasMatch(rawName)) {
+      throw FormatException('Stored $label filename is invalid.');
+    }
+    return File('${directory.path}/$rawName');
   }
 
   CameraIntrinsics _intrinsics(Object? raw) {
